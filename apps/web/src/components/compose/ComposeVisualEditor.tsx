@@ -5,7 +5,9 @@ import {
     type DeviceRow,
     type EnvRow,
     type PortRow,
+    type RestartRow,
     type VolumeRow,
+    RESTART_POLICIES,
     addSeqItem,
     addService as addServiceToDoc,
     getSeqItems,
@@ -18,6 +20,7 @@ import {
     parseDeviceEntry,
     parseEnvironment,
     parsePortEntry,
+    parseRestart,
     parseVolumeEntry,
     removeSeqItem,
     serializeDeviceRow,
@@ -26,6 +29,7 @@ import {
     serializeVolumeRow,
     setSeqItem,
     setServiceField,
+    setServiceRestart,
     stringifyCompose,
 } from "../../lib/composeDoc";
 import { validateComposeObject } from "../../lib/composeValidate";
@@ -37,7 +41,6 @@ import { EmptyState, ErrorBanner, Modal } from "../ui";
 import shared from "../../styles/shared.module.css";
 
 const SERVICE_NAME_RE = /^[a-zA-Z0-9._-]+$/;
-const RESTART_OPTIONS = ["", "no", "always", "on-failure", "unless-stopped"];
 const PORT_NAME_SUGGESTIONS = ["web", "web-frontend", "web-backend", "api", "admin", "metrics", "other"];
 const EMPTY_IMAGE_DEFAULTS: ImageDefaults = { present: false, volumes: [], ports: [], env: [] };
 
@@ -215,7 +218,6 @@ function ServiceEditor({ doc, service, hostId, stackDir, otherServices, errors, 
     commit: (mutate: (doc: Document) => void) => void;
 }) {
     const image = getServiceField<string>(doc, service, "image") ?? "";
-    const restart = getServiceField<string>(doc, service, "restart") ?? "";
 
     // What the image's Dockerfile already declares (VOLUME/EXPOSE/ENV) — one
     // inspect per image, shared by the three fields below rather than each
@@ -273,14 +275,7 @@ function ServiceEditor({ doc, service, hostId, stackDir, otherServices, errors, 
                         spellCheck={false}
                     />
                 </Field>
-                <Field label="Restart policy">
-                    <select
-                        value={restart}
-                        onChange={(e) => commit((d) => setServiceField(d, service, "restart", e.target.value))}
-                    >
-                        {RESTART_OPTIONS.map((o) => <option key={o} value={o}>{o || "(unset)"}</option>)}
-                    </select>
-                </Field>
+                <RestartField doc={doc} service={service} commit={commit} />
             </div>
 
             <PortsField doc={doc} service={service} commit={commit} suggestedPorts={defaults.ports} image={suggestions} />
@@ -289,6 +284,47 @@ function ServiceEditor({ doc, service, hostId, stackDir, otherServices, errors, 
             <EnvironmentField doc={doc} service={service} commit={commit} suggestedEnv={defaults.env} image={suggestions} />
             <DependsOnField doc={doc} service={service} otherServices={otherServices} commit={commit} />
         </>
+    );
+}
+
+// ---- restart ------------------------------------------------------------------------
+
+function RestartField({ doc, service, commit }: {
+    doc: Document; service: string; commit: (mutate: (doc: Document) => void) => void;
+}) {
+    const row = parseRestart(getServiceField<unknown>(doc, service, "restart"));
+    const write = (patch: Partial<RestartRow>) => commit((d) => setServiceRestart(d, service, { ...row, ...patch }));
+
+    return (
+        <Field label="Restart policy">
+            <div style={{ display: "flex", gap: 6 }}>
+                <select
+                    style={{ flex: 1, minWidth: 0 }}
+                    value={row.policy}
+                    onChange={(e) => write({ policy: e.target.value as RestartRow["policy"], maxRetries: "" })}
+                >
+                    <option value="">(unset — no)</option>
+                    {RESTART_POLICIES.map((p) => <option key={p} value={p}>{p}</option>)}
+                    {/* A value the picker doesn't know stays visible rather than
+                        showing as blank; choosing a real policy replaces it. */}
+                    {row.policy === "raw" && (
+                        <option value="raw" disabled>{typeof row.raw === "string" ? row.raw : JSON.stringify(row.raw)} (unrecognised)</option>
+                    )}
+                </select>
+                {row.policy === "on-failure" && (
+                    <input
+                        type="number"
+                        min={1}
+                        step={1}
+                        style={{ width: 72 }}
+                        placeholder="∞"
+                        title="Max retries before giving up — blank means unlimited"
+                        value={row.maxRetries}
+                        onChange={(e) => write({ maxRetries: e.target.value.replace(/\D/g, "") })}
+                    />
+                )}
+            </div>
+        </Field>
     );
 }
 

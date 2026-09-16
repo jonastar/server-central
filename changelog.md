@@ -14,7 +14,9 @@ feature may run longer; most don't earn it.
 
 ### Added
 
-...
+- **Restart policy in the compose visual editor covers `on-failure:N`.** A max-retries box appears
+  for `on-failure`; an unrecognised value shows as such instead of a blank pick. `no` is written
+  quoted so YAML 1.1 readers don't turn it into `false`.
 
 ### Changed
 

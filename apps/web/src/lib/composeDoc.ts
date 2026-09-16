@@ -1,4 +1,4 @@
-import { Document, YAMLMap, YAMLSeq, isMap, isSeq, parseDocument } from "yaml";
+import { Document, Scalar, YAMLMap, YAMLSeq, isMap, isSeq, parseDocument } from "yaml";
 import { PROXY_NETWORK } from "@central/shared";
 
 /** CST-preserving parse — comments, key order, and formatting on untouched nodes
@@ -100,6 +100,62 @@ export function removeSeqItem(doc: Document, path: (string | number)[], index: n
     if (isSeq(seq)) {
         seq.delete(index);
     }
+}
+
+// ---- restart ---------------------------------------------------------------------
+
+export const RESTART_POLICIES = ["no", "always", "on-failure", "unless-stopped"] as const;
+export type RestartPolicy = (typeof RESTART_POLICIES)[number];
+
+export interface RestartRow {
+    /** `""` when the service has no `restart:` (compose's default of `no`). */
+    policy: "" | RestartPolicy | "raw";
+    /** The `:N` suffix of `on-failure:N` — how many restarts before giving up;
+     *  empty means unlimited. Only meaningful for `on-failure`. */
+    maxRetries: string;
+    /** A value the picker can't represent (an unknown policy, a non-string) —
+     *  shown read-only, edit via the YAML tab. */
+    raw?: unknown;
+}
+
+const RESTART_RE = /^(no|always|unless-stopped|on-failure)(?::(\d+))?$/;
+
+export function parseRestart(entry: unknown): RestartRow {
+    if (entry === undefined || entry === null || entry === "") {
+        return { policy: "", maxRetries: "" };
+    }
+    const m = typeof entry === "string" ? RESTART_RE.exec(entry) : null;
+    if (!m || (m[2] !== undefined && m[1] !== "on-failure")) {
+        return { policy: "raw", maxRetries: "", raw: entry };
+    }
+    return { policy: m[1] as RestartPolicy, maxRetries: m[2] ?? "" };
+}
+
+export function serializeRestart(row: RestartRow): unknown {
+    if (row.policy === "raw") {
+        return row.raw;
+    }
+    if (row.policy === "on-failure" && row.maxRetries) {
+        return `on-failure:${row.maxRetries}`;
+    }
+    return row.policy;
+}
+
+/**
+ * Writes the service's `restart:`. `no` goes out double-quoted: it's a YAML 1.1
+ * boolean, and readers still on that spec (PyYAML, and so the old Python
+ * `docker-compose`) turn a bare `no` into `false`, which compose then rejects.
+ * Quoting it is what the compose spec's own examples do.
+ */
+export function setServiceRestart(doc: Document, service: string, row: RestartRow): void {
+    const value = serializeRestart(row);
+    if (value === "no") {
+        const node = doc.createNode(value) as Scalar;
+        node.type = Scalar.QUOTE_DOUBLE;
+        ensureMapPath(doc, ["services", service]).set("restart", node);
+        return;
+    }
+    setServiceField(doc, service, "restart", value);
 }
 
 // ---- ports ------------------------------------------------------------------------
