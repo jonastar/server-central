@@ -3,7 +3,6 @@ import type { ApiEvent, TerminalClientMessage, TerminalServerMessage, UserInfo }
 import { eventPermission, userCan } from "@central/shared";
 import type { Fleet } from "../fleet";
 import type { ShellSession } from "../host-agent";
-import type { TaskStore } from "../tasks/store";
 import { openTerminalShell } from "../features/terminal/feature";
 
 // ---- The two WebSocket channels -------------------------------------------------
@@ -37,10 +36,7 @@ export type WsData =
 export class EventHub {
     private readonly sockets = new Set<ServerWebSocket<WsData>>();
 
-    constructor(
-        private readonly fleet: Fleet,
-        private readonly tasks: TaskStore,
-    ) { }
+    constructor(private readonly fleet: Fleet) { }
 
     /** Push an event to every socket whose user may see it. */
     broadcast = (event: ApiEvent): void => {
@@ -56,24 +52,25 @@ export class EventHub {
 
     /** The initial state snapshot a socket gets on connect.
      *
-     *  Same filter as `broadcast`, applied to the snapshot. The two halves are
-     *  independent permissions on purpose: reading task history and reading the
-     *  fleet are separate grants everywhere else, and this is the one place
-     *  they'd otherwise be bundled. */
+     *  Just the server list — what every view needs to render at all. Task and
+     *  metrics history used to ride along and made this frame hundreds of KB,
+     *  which on a slow uplink was the page's load time; the client now pulls
+     *  those over `tasks/list` and `getMetricsHistory` once the socket is up,
+     *  and metrics only for hosts a view actually charts.
+     *
+     *  Same filter as `broadcast`, applied to the snapshot. */
     private initEvent(user: UserInfo): ApiEvent {
-        const canSeeServers = userCan(user, "panel.servers.read");
         return {
             kind: "init",
-            data: {
-                servers: canSeeServers ? this.fleet.entries() : [],
-                metricsHistory: canSeeServers ? this.fleet.metricsHistory() : {},
-                tasks: userCan(user, "panel.tasks.read") ? this.tasks.list() : [],
-            },
+            data: { servers: userCan(user, "panel.servers.read") ? this.fleet.entries() : [] },
         };
     }
 
     handler(): WebSocketHandler<WsData> {
         return {
+            // Every frame here is repetitive JSON (task logs, terminal output,
+            // metrics samples); on a slow uplink that's worth the CPU.
+            perMessageDeflate: true,
             open: (ws) => {
                 if (ws.data.channel === "events") {
                     this.sockets.add(ws);

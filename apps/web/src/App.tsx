@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { useConnection } from "./hooks/useConnection";
 import { useHashRoute } from "./hooks/useHashRoute";
 import { leavesTerminalSession, NAV_ITEMS, SERVER_TABS, type Route } from "./routes";
-import { CurrentUserProvider, useCan } from "./hooks/usePermissions";
+import { CurrentUserProvider, useCan, useCurrentUser } from "./hooks/usePermissions";
 import { hostCapability } from "./utils";
 import { HostCapabilityNotice } from "./components/HostCapabilityNotice";
 import { terminalNeedsLeaveConfirm } from "./terminalSession";
@@ -41,11 +41,14 @@ function guardRouteChange(from: Route, to: Route): boolean {
 function AuthedApp({ onLogout }: { onLogout: () => void }) {
     const conn = useConnection();
     const can = useCan();
+    const user = useCurrentUser();
     const [route, setRoute] = useHashRoute(guardRouteChange);
 
-    // The events socket only runs while a user is signed in.
+    // The events socket only runs while a user is signed in. The user it starts
+    // with only decides which histories get fetched — the server filters the
+    // socket by the session it authenticated, not by this.
     useEffect(() => {
-        connectionManager.start();
+        connectionManager.start(user!);
         return () => connectionManager.stop();
     }, []);
 
@@ -69,7 +72,7 @@ function AuthedApp({ onLogout }: { onLogout: () => void }) {
             }
         }
         if (route.view === "dashboard") {
-            return <FleetDashboard servers={conn.servers} metrics={conn.metrics} onNavigate={setRoute} />;
+            return <FleetDashboard servers={conn.servers} serversLoaded={conn.serversLoaded} metrics={conn.metrics} onNavigate={setRoute} />;
         }
         if (route.view === "agents") {
             return (
@@ -91,7 +94,7 @@ function AuthedApp({ onLogout }: { onLogout: () => void }) {
         if (!currentEntry) {
             return (
                 <EmptyState>
-                    {conn.connected ? "This server no longer exists." : "Connecting to backend…"}
+                    {conn.serversLoaded ? "This server no longer exists." : "Connecting to backend…"}
                 </EmptyState>
             );
         }
@@ -184,6 +187,7 @@ function AuthedApp({ onLogout }: { onLogout: () => void }) {
         <div className={styles.app}>
             <Sidebar
                 servers={conn.servers}
+                serversLoaded={conn.serversLoaded}
                 route={route}
                 backendConnected={conn.connected}
                 onNavigate={setRoute}

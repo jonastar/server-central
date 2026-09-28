@@ -153,7 +153,7 @@ export type NamespaceOf<Q extends ApiOperation> = Q extends `${infer N}/${string
 // ---- WebSocket events ----------------------------------------------------------
 
 export type ApiEvent =
-    | { kind: "init"; data: { servers: ServerEntry[]; metricsHistory: Record<string, MetricsSnapshot[]>; tasks: TaskRun[] } }
+    | { kind: "init"; data: { servers: ServerEntry[] } }
     | { kind: "serversUpdate"; data: ServerEntry[] }
     | { kind: "statusUpdate"; data: ServerStatus }
     | { kind: "metrics"; data: { serverId: string; snapshot: MetricsSnapshot } }

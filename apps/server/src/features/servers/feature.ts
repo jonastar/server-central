@@ -1,5 +1,5 @@
 import type { HostCapabilityReport, InstallMechanism, InstallProbeResult, MetricsSnapshot, ServerEntry, TaskUpdateAgent, TaskUpdateAgentResult } from "@central/shared";
-import { AGENT_VERSION } from "@central/shared";
+import { AGENT_VERSION, compactHistory } from "@central/shared";
 import { readConfig } from "../../config";
 import { defineFeature } from "../../feature";
 import type { Fleet } from "../../fleet";
@@ -48,7 +48,7 @@ export function createServersFeature(fleet: Fleet, nodeServer: NodeServer | null
             },
 
             async getMetricsHistory(data) {
-                return fleet.get(data.serverId).history;
+                return compactHistory(fleet.get(data.serverId).history);
             },
 
             async generateInstallCommand(data) {

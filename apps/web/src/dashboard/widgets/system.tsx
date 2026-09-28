@@ -1,4 +1,6 @@
+import { useEffect } from "react";
 import type { MetricsSnapshot } from "@central/shared";
+import { connectionManager } from "../../connection";
 import { useConnection } from "../../hooks/useConnection";
 import { fmtKb, fmtPct, fmtRate, fmtUptime } from "../../utils";
 import { CoreGrid, TimeSeriesChart, UsageBar } from "../../components/charts";
@@ -12,12 +14,13 @@ import shared from "../../styles/shared.module.css";
 // Every widget here is tier 1 (doc/idea_host_dashboard.md §2): the data is
 // already streaming. `node-server.ts` pushes a `metrics` event per sample and
 // ConnectionManager keeps the last 720 snapshots per host, so a live chart is
-// `useConnection()` and nothing else — no polling, no new protocol, and the
-// chart is live because the store behind it is.
+// `useConnection()` plus a one-off ask to backfill the hour before the page
+// loaded — no polling, and the chart is live because the store behind it is.
 
 const FEATURE_ID = "servers";
 
 function useHistory(serverId: string): MetricsSnapshot[] {
+    useEffect(() => connectionManager.requestMetricsHistory(serverId), [serverId]);
     return useConnection().metrics[serverId] ?? [];
 }
 

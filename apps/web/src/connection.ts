@@ -1,4 +1,5 @@
-import type { ApiEvent, MetricsSnapshot, ServerEntry, TaskLogLine, TaskRun } from "@central/shared";
+import type { ApiEvent, MetricsSnapshot, ServerEntry, TaskLogLine, TaskRun, UserInfo } from "@central/shared";
+import { userCan } from "@central/shared";
 import { api, getToken, wsUrl } from "./api";
 import { isTerminalStatus } from "./taskFormat";
 
@@ -13,9 +14,17 @@ export type ConnectionState = {
     connected: boolean;
     connecting: boolean;
     servers: ServerEntry[];
-    /** serverId → snapshots, oldest first. */
+    /** Whether `servers` has been heard from the backend yet (`servers/list` or
+     *  the socket's init). Before that an empty list means "not loaded", not
+     *  "no agents". Stays true across reconnects — the last list is still the
+     *  best one there is. */
+    serversLoaded: boolean;
+    /** serverId → snapshots, oldest first. Live samples for every host; the
+     *  hour before the page loaded only for hosts a view asked to backfill
+     *  ({@link ConnectionManager.requestMetricsHistory}). */
     metrics: Record<string, MetricsSnapshot[]>;
-    /** Recent task runs, newest first. */
+    /** Recent task runs, newest first. Empty until `tasks/list` answers, which
+     *  happens just after connect rather than as part of it. */
     tasks: TaskRun[];
     /** taskId → log lines seen so far, oldest first. Only populated for runs a
      *  view has fetched or that logged while this page was connected. */
@@ -29,23 +38,37 @@ class ConnectionManager {
     private ws: WebSocket | null = null;
     private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     private running = false;
+    private user: UserInfo | null = null;
+    /** Bumped on every `init` (and on stop), so a fetch started for one
+     *  connection can't land its answer on the next. 0 = no init yet. */
+    private generation = 0;
+    /** Hosts some view wants the backfilled history of; refetched on reconnect. */
+    private metricsWanted = new Set<string>();
+    /** serverId → the generation its history was fetched under. */
+    private metricsFetched = new Map<string, number>();
+    /** Runs a `taskUpdate` has delivered since the `tasks/list` fetch started —
+     *  newer than whatever that fetch returns for them. */
+    private liveTaskIds = new Set<string>();
 
     private state: Omit<ConnectionState, "conn"> = {
         connected: false,
         connecting: true,
         servers: [],
+        serversLoaded: false,
         metrics: {},
         tasks: [],
         taskLogs: {},
     };
 
     /** Open the events socket. Called once the user is authenticated. */
-    start() {
+    start(user: UserInfo) {
         if (this.running) {
             return;
         }
         this.running = true;
+        this.user = user;
         this.connect();
+        this.loadServers();
     }
 
     /** Close the socket and reset state (on logout / auth loss). */
@@ -68,7 +91,10 @@ class ConnectionManager {
             this.ws.close();
         }
         this.ws = null;
-        this.update({ connected: false, connecting: true, servers: [], metrics: {}, tasks: [], taskLogs: {} });
+        this.generation++;
+        this.metricsWanted.clear();
+        this.metricsFetched.clear();
+        this.update({ connected: false, connecting: true, servers: [], serversLoaded: false, metrics: {}, tasks: [], taskLogs: {} });
     }
 
     private connect() {
@@ -113,7 +139,14 @@ class ConnectionManager {
     private handleEvent(event: ApiEvent): void {
         switch (event.kind) {
             case "init":
-                this.update({ servers: event.data.servers, metrics: event.data.metricsHistory, tasks: event.data.tasks });
+                // Only the server list comes with the socket, so the page can
+                // render now; history is pulled separately and merged in.
+                this.generation++;
+                this.update({ servers: event.data.servers, serversLoaded: true });
+                this.loadTasks();
+                for (const serverId of this.metricsWanted) {
+                    this.loadMetricsHistory(serverId);
+                }
                 break;
             case "serversUpdate":
                 this.update({ servers: event.data });
@@ -133,6 +166,7 @@ class ConnectionManager {
             }
             case "taskUpdate": {
                 const run = event.data;
+                this.liveTaskIds.add(run.id);
                 const rest = this.state.tasks.filter((t) => t.id !== run.id);
                 this.update({ tasks: [run, ...rest] });
                 break;
@@ -145,6 +179,88 @@ class ConnectionManager {
                 break;
             }
         }
+    }
+
+    /**
+     * Ask for a host's recent metrics history, not just the samples streamed
+     * since the page loaded. Idempotent — call it from every view that charts
+     * the host. Remembered across reconnects: a view mounted before the socket
+     * is up (or while it's down) gets its backfill on the next `init`.
+     */
+    requestMetricsHistory(serverId: string): void {
+        this.metricsWanted.add(serverId);
+        if (this.generation > 0 && this.state.connected) {
+            this.loadMetricsHistory(serverId);
+        }
+    }
+
+    private loadMetricsHistory(serverId: string): void {
+        const gen = this.generation;
+        if (this.metricsFetched.get(serverId) === gen) {
+            return;
+        }
+        this.metricsFetched.set(serverId, gen);
+        api("servers", "getMetricsHistory", { serverId }).then(
+            (history) => {
+                if (gen !== this.generation) {
+                    return;
+                }
+                // Live samples that arrived while this was in flight are newer
+                // than anything in `history`; anything older (a previous
+                // connection's) is covered by it.
+                const end = history.at(-1)?.ts ?? -Infinity;
+                const live = (this.state.metrics[serverId] ?? []).filter((s) => s.ts > end);
+                const merged = [...history, ...live].slice(-METRICS_CLIENT_MAX);
+                this.update({ metrics: { ...this.state.metrics, [serverId]: merged } });
+            },
+            // Typically an offline host — nothing to backfill. Forget the attempt
+            // so a later request (or the next init) retries.
+            () => this.metricsFetched.delete(serverId),
+        );
+    }
+
+    /**
+     * The server list over plain HTTP, raced against the socket's init.
+     *
+     * A websocket always needs a fresh connection — TCP, TLS, upgrade — while
+     * this request rides the keep-alive one the page already opened. Behind a
+     * tunnel or port forward that setup is the slow part of the first paint, so
+     * whichever answers first fills the page; init supersedes this regardless
+     * (it bumps the generation), since it's the start of the live stream.
+     */
+    private loadServers(): void {
+        if (!userCan(this.user, "panel.servers.read")) {
+            return;
+        }
+        const gen = this.generation;
+        api("servers", "list", undefined).then(
+            (servers) => {
+                if (gen === this.generation) {
+                    this.update({ servers, serversLoaded: true });
+                }
+            },
+            // The socket's init will carry the list anyway.
+            () => { },
+        );
+    }
+
+    private loadTasks(): void {
+        if (!userCan(this.user, "panel.tasks.read")) {
+            return;
+        }
+        const gen = this.generation;
+        this.liveTaskIds.clear();
+        api("tasks", "list", {}).then(
+            (runs) => {
+                if (gen !== this.generation) {
+                    return;
+                }
+                const live = this.state.tasks.filter((t) => this.liveTaskIds.has(t.id));
+                const liveIds = new Set(live.map((t) => t.id));
+                this.update({ tasks: [...live, ...runs.filter((r) => !liveIds.has(r.id))] });
+            },
+            (err) => console.error("Failed to load tasks", err),
+        );
     }
 
     /**

@@ -9,8 +9,9 @@ import { BrandLockup } from "./Brand";
 import styles from "./Sidebar.module.css";
 import shared from "../styles/shared.module.css";
 
-export function Sidebar({ servers, route, backendConnected, onNavigate, onLogout }: {
+export function Sidebar({ servers, serversLoaded, route, backendConnected, onNavigate, onLogout }: {
     servers: ServerEntry[];
+    serversLoaded: boolean;
     route: Route;
     backendConnected: boolean;
     onNavigate: (route: Route) => void;
@@ -61,7 +62,7 @@ export function Sidebar({ servers, route, backendConnected, onNavigate, onLogout
             </div>
             )}
 
-            {canSeeServers && servers.length === 0 && (
+            {canSeeServers && serversLoaded && servers.length === 0 && (
                 <div className={styles["sidebar-empty"]}>No agents connected.</div>
             )}
 

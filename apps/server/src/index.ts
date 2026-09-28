@@ -205,7 +205,7 @@ const taskStore = new TaskStore();
 // settle, which has to happen here, before the first socket sees the history.
 await taskStore.init(await interruptedUpdateResolver());
 
-hub = new EventHub(fleet, taskStore);
+hub = new EventHub(fleet);
 
 // Typed as the full `TaskHandlers`, so a new kind in the `TaskSpec` union won't
 // compile until some feature handles it — the guarantee this composition exists for.

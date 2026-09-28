@@ -181,3 +181,30 @@ export interface MetricsSnapshot {
     disks: DiskUsage[];
 }
 
+
+/**
+ * Shrink a metrics history for bulk transfer (`servers/getMetricsHistory`).
+ *
+ * An hour of raw samples is ~650KB for a 16-core host, most of it per-core CPU
+ * and the disk list repeated 720 times — yet the UI only charts the scalar
+ * series over time and reads `perCore`/`disks` off the newest sample alone. So
+ * every sample but the last drops those two to empty arrays, and the charted
+ * floats are rounded to what the charts can show (0.1% CPU, whole bytes/sec).
+ * The newest sample is passed through untouched.
+ */
+export function compactHistory(history: MetricsSnapshot[]): MetricsSnapshot[] {
+    return history.map((s, i) => i === history.length - 1 ? s : {
+        ts: s.ts,
+        cpu: { total: Math.round(s.cpu.total * 10) / 10, perCore: [] },
+        memory: s.memory,
+        network: {
+            rxBytesPerSec: Math.round(s.network.rxBytesPerSec),
+            txBytesPerSec: Math.round(s.network.txBytesPerSec),
+        },
+        diskIo: {
+            readBytesPerSec: Math.round(s.diskIo.readBytesPerSec),
+            writeBytesPerSec: Math.round(s.diskIo.writeBytesPerSec),
+        },
+        disks: [],
+    });
+}

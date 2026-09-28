@@ -24,6 +24,11 @@ feature may run longer; most don't earn it.
 
 ### Fixed
 
+- **Faster first page load.** The events socket's first frame is just the server list; task history and
+  metrics history load afterwards, metrics only for hosts a view charts. Socket frames are now compressed.
+- **No "No agents connected" flash on load.** The server list is also fetched over HTTP so the page doesn't wait
+  on socket setup, and views show "Loading…" until the list has actually arrived.
+
 ...
 
 ## [0.12.2] - 2026-09-14

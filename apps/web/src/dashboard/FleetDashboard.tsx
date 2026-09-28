@@ -5,6 +5,7 @@ import type { Route, ServerTab } from "../routes";
 import { cx, fmtKb, fmtPct, fmtRate, fmtRelative, fmtUptime, isAgentOutdated, type Tone } from "../utils";
 import { fmtDuration, serverLabel, specSummary, statusTone } from "../taskFormat";
 import { useCan } from "../hooks/usePermissions";
+import { connectionManager } from "../connection";
 import { Sparkline, UsageBar } from "../components/charts";
 import { EmptyState, ToneDot } from "../components/ui";
 import { useHostPoll } from "./useHostPoll";
@@ -458,13 +459,23 @@ function readDensity(): Density {
     }
 }
 
-export function FleetDashboard({ servers, metrics, onNavigate }: {
+export function FleetDashboard({ servers, serversLoaded, metrics, onNavigate }: {
     servers: ServerEntry[];
+    serversLoaded: boolean;
     metrics: Record<string, MetricsSnapshot[]>;
     onNavigate(route: Route): void;
 }) {
     const can = useCan();
     const [density, setDensity] = useState<Density>(readDensity);
+
+    // Every card has sparklines, so backfill every online host. Offline ones have
+    // no history to give; they're asked again if they come back.
+    const onlineIds = servers.filter((s) => s.status.state === "online").map((s) => s.id).join(",");
+    useEffect(() => {
+        for (const id of onlineIds.split(",").filter(Boolean)) {
+            connectionManager.requestMetricsHistory(id);
+        }
+    }, [onlineIds]);
     useEffect(() => {
         try {
             localStorage.setItem(DENSITY_KEY, density);
@@ -507,7 +518,7 @@ export function FleetDashboard({ servers, metrics, onNavigate }: {
             </header>
 
             {servers.length === 0
-                ? <EmptyState>No agents connected yet.</EmptyState>
+                ? <EmptyState>{serversLoaded ? "No agents connected yet." : "Loading…"}</EmptyState>
                 : (
                     <>
                         <AttentionStrip

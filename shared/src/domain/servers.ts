@@ -266,6 +266,9 @@ export interface ServersOperations {
     // Forget a server. Only offline agents can be removed (the embedded host and
     // currently-connected agents are rejected).
     delete: { data: { serverId: string }; response: void };
+    // The last hour of samples, oldest first, for the dashboard charts to backfill
+    // from. Compacted (see `compactHistory`): only the newest sample carries
+    // per-core CPU and the disk list.
     getMetricsHistory: { data: { serverId: string }; response: MetricsSnapshot[] };
     // Re-run the host capability probes on a connected node and return the fresh
     // report. Probes also run unprompted at identify; this is the "I just

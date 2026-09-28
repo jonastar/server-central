@@ -182,17 +182,6 @@ export class Fleet {
         return result;
     }
 
-    metricsHistory(): Record<string, MetricsSnapshot[]> {
-        const out: Record<string, MetricsSnapshot[]> = {};
-        for (const [id, list] of this.connections) {
-            const active = this.activeOf(list);
-            if (active) {
-                out[id] = active.history;
-            }
-        }
-        return out;
-    }
-
     private async persistState(): Promise<void> {
         const state: Record<string, AgentRecord> = {};
         for (const [id, record] of this.knownAgents) {
