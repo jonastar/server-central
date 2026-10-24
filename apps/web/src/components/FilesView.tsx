@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { UPLOAD_REQUEST_BYTES, type DirEntry, type MountInfo } from "@central/shared";
+import { archiveReaderFor, UPLOAD_REQUEST_BYTES, type DirEntry, type MountInfo, type TaskSpec } from "@central/shared";
 import { api } from "../api";
 import { base64ToBytes, cx, fmtBytes, fmtDateTime, randomId } from "../utils";
 import { byMountpoint, invalidateHostMounts, mountUsage, useHostMounts } from "../hooks/useHostMounts";
@@ -7,7 +7,9 @@ import { CodeEditor } from "./CodeEditor";
 import { MountPicker } from "./MountPicker";
 import { MoveFilesModal, type MovedPath } from "./MoveFilesModal";
 import { BatchRenameModal } from "./BatchRenameModal";
-import { ErrorBanner } from "./ui";
+import { CreateArchiveModal, ExtractArchiveModal } from "./ArchiveModals";
+import { useTaskAction } from "../hooks/useTaskAction";
+import { ErrorBanner, TaskProgress } from "./ui";
 import styles from "./FilesView.module.css";
 import shared from "../styles/shared.module.css";
 
@@ -91,6 +93,16 @@ export function FilesView({ serverId, path, openFile: openFilePath, onNavigate }
     const [moving, setMoving] = useState<DirEntry[] | null>(null);
     /** Rows the open batch-rename dialog is renaming — snapshotted for the same reason. */
     const [renaming, setRenaming] = useState<DirEntry[] | null>(null);
+    /** Rows the open archive dialog is packing — snapshotted like the two above. */
+    const [archiving, setArchiving] = useState<DirEntry[] | null>(null);
+    /** Absolute path of the archive the extract dialog is open for. */
+    const [extracting, setExtracting] = useState<string | null>(null);
+    const archiveTask = useTaskAction();
+    /** The folder on screen now, for a task that finishes after the operator
+     *  has moved on: it refreshes the listing they're looking at, not the one
+     *  they started from. */
+    const pathRef = useRef(path);
+    pathRef.current = path;
     const hostMounts = useHostMounts(serverId);
     const mountsByPath = useMemo(() => byMountpoint(hostMounts), [hostMounts]);
 
@@ -387,6 +399,23 @@ export function FilesView({ serverId, path, openFile: openFilePath, onNavigate }
         void load(path);
     }
 
+    /** Pack or unpack as a task: the dialog has already closed, the run shows in
+     *  the corner with its live listing, and the folder refreshes when it lands. */
+    async function runArchiveTask(spec: TaskSpec) {
+        setArchiving(null);
+        setExtracting(null);
+        const run = await archiveTask.start(spec.kind, spec, serverId);
+        if (run) {
+            clearSelection();
+        }
+        void load(pathRef.current);
+    }
+
+    /** The one selected row, when it's an archive this can unpack. */
+    const selectedArchive = selectedEntries.length === 1 && selectedEntries[0].type === "file" && archiveReaderFor(selectedEntries[0].name)
+        ? joinPath(path, selectedEntries[0].name)
+        : null;
+
     async function removeSelected() {
         if (selectedEntries.length === 0) {
             return;
@@ -483,6 +512,23 @@ export function FilesView({ serverId, path, openFile: openFilePath, onNavigate }
                 </button>
                 <button className={shared.btn} onClick={() => setMoving(selectedEntries)} disabled={busy || selected.size === 0}>Move…</button>
                 <button
+                    className={shared.btn}
+                    onClick={() => setArchiving(selectedEntries)}
+                    disabled={busy || archiveTask.busy || selected.size === 0}
+                    title="Pack the selection into a .zip or .tar.gz"
+                >
+                    Compress…
+                </button>
+                <button
+                    className={shared.btn}
+                    onClick={() => selectedArchive && setExtracting(selectedArchive)}
+                    disabled={busy || archiveTask.busy || !selectedArchive}
+                    title={selectedArchive ? "Unpack this archive" : "Select one .zip or tar archive to extract it"}
+                >
+                    Extract…
+                </button>
+                {archiveTask.busy && <TaskProgress taskId={archiveTask.taskId} label={archiveTask.busyKey === "files_archive_extract" ? "Extracting…" : "Compressing…"} />}
+                <button
                     className={cx(shared.btn, selected.size > 0 && shared["btn-danger"])}
                     onClick={() => void removeSelected()}
                     disabled={busy || selected.size === 0}
@@ -516,7 +562,7 @@ export function FilesView({ serverId, path, openFile: openFilePath, onNavigate }
                 />
             </header>
 
-            {error && <ErrorBanner>{error}</ErrorBanner>}
+            {(error ?? archiveTask.error) && <ErrorBanner>{error ?? archiveTask.error}</ErrorBanner>}
 
             <div className={cx(styles["files-split"], file && styles["with-editor"])}>
                 <div className={styles["files-list"]}>
@@ -601,6 +647,15 @@ export function FilesView({ serverId, path, openFile: openFilePath, onNavigate }
                             {file.truncated && <span className={cx(shared.badge, shared["badge-warn"])}>truncated — read only</span>}
                             {file.mimeType && <span className={cx(shared.badge, shared["badge-ok"])}>image</span>}
                             {file.binary && !file.mimeType && <span className={cx(shared.badge, shared["badge-warn"])}>binary</span>}
+                            {archiveReaderFor(file.path) && (
+                                <button
+                                    className={shared.btn}
+                                    onClick={() => setExtracting(file.path)}
+                                    disabled={archiveTask.busy}
+                                >
+                                    Extract…
+                                </button>
+                            )}
                             <button
                                 className={shared.btn}
                                 onClick={downloadFile}
@@ -650,6 +705,28 @@ export function FilesView({ serverId, path, openFile: openFilePath, onNavigate }
                     siblings={entries ?? []}
                     onRenamed={onRenamed}
                     onClose={() => setRenaming(null)}
+                />
+            )}
+            {archiving && (
+                <CreateArchiveModal
+                    dir={path}
+                    entries={archiving}
+                    siblings={entries ?? []}
+                    onSubmit={({ archive, format }) => void runArchiveTask({
+                        kind: "files_archive_create", dir: path, names: archiving.map((e) => e.name), archive, format,
+                    })}
+                    onClose={() => setArchiving(null)}
+                />
+            )}
+            {extracting && (
+                <ExtractArchiveModal
+                    dir={parentOf(extracting)}
+                    archive={extracting}
+                    siblings={parentOf(extracting) === path ? entries ?? [] : []}
+                    onSubmit={({ dest, overwrite }) => void runArchiveTask({
+                        kind: "files_archive_extract", archive: extracting, dest, overwrite,
+                    })}
+                    onClose={() => setExtracting(null)}
                 />
             )}
             {moving && (

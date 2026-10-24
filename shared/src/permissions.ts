@@ -124,8 +124,9 @@ export const PANEL_PERMISSIONS = {
     },
     "panel.files.write": {
         label: "Modify files",
-        description: "Create, edit, rename, upload and delete files anywhere on any host.",
+        description: "Create, edit, rename, upload, delete, zip and unzip files anywhere on any host.",
         ops: ["files/write", "files/upload", "files/createDir", "files/delete", "files/rename"],
+        tasks: ["files_archive_create", "files_archive_extract"],
         escalation: "Writes every path as root. A file dropped in /etc/sudoers.d, ~/.ssh/authorized_keys or a systemd unit is a root shell.",
     },
 
@@ -138,7 +139,7 @@ export const PANEL_PERMISSIONS = {
         label: "Control containers",
         description: "Start, stop, restart, pause and remove existing containers and stacks.",
         ops: [],
-        tasks: ["docker_stack_action", "docker_container_action"],
+        tasks: ["docker_stack_action", "docker_container_action", "docker_containers_action"],
     },
     "panel.docker.deploy": {
         label: "Deploy stacks",

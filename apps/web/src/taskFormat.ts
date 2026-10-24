@@ -96,12 +96,18 @@ export function specSummary(spec: TaskSpec): string {
             return `${spec.action} stack ${spec.project}`;
         case "docker_container_action":
             return `${spec.action} container ${spec.containerId.slice(0, 12)}`;
+        case "docker_containers_action":
+            return `${spec.action} ${spec.containerIds.length} container${spec.containerIds.length === 1 ? "" : "s"}`;
         case "docker_image_pull":
             return `docker pull ${spec.ref}`;
         case "docker_compose_action": {
             const target = spec.service ? `service ${spec.service}` : "stack";
             return spec.pullFirst ? `pull & ${spec.action} ${target}` : `${spec.action} ${target}`;
         }
+        case "files_archive_create":
+            return `${spec.format === "zip" ? "Zip" : "Pack"} ${spec.names.length === 1 ? spec.names[0] : `${spec.names.length} items`} → ${spec.archive}`;
+        case "files_archive_extract":
+            return `Extract ${spec.archive} → ${spec.dest}`;
         case "update_agent":
             return spec.force ? "Update agent (forced)" : "Update agent";
         case "update_control_plane":
@@ -157,6 +163,7 @@ export function resultSummary(run: TaskRun): string {
         case "service_action":
         case "docker_stack_action":
         case "docker_container_action":
+        case "docker_containers_action":
         case "docker_compose_action":
         case "update_agent":
         case "zfs_pool_create":
@@ -175,5 +182,9 @@ export function resultSummary(run: TaskRun): string {
             return "OK";
         case "docker_image_pull":
             return run.result.message;
+        case "files_archive_create":
+            return run.result.archive;
+        case "files_archive_extract":
+            return `into ${run.result.dest}`;
     }
 }

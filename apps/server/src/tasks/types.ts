@@ -3,6 +3,10 @@ import type {
     TaskCmdResult,
     TaskExec,
     TaskExecResult,
+    TaskFilesArchiveCreate,
+    TaskFilesArchiveCreateResult,
+    TaskFilesArchiveExtract,
+    TaskFilesArchiveExtractResult,
     TaskFindWanIp,
     TaskFindWanIpResult,
     TaskDebugFake,
@@ -11,6 +15,8 @@ import type {
     TaskDockerComposeActionResult,
     TaskDockerContainerAction,
     TaskDockerContainerActionResult,
+    TaskDockerContainersAction,
+    TaskDockerContainersActionResult,
     TaskDockerImagePull,
     TaskDockerImagePullResult,
     TaskDockerStackAction,
@@ -98,8 +104,11 @@ export interface TaskHandlers {
     service_action(spec: TaskServiceAction, ctx: TaskCtx): Promise<TaskServiceActionResult>;
     docker_stack_action(spec: TaskDockerStackAction, ctx: TaskCtx): Promise<TaskDockerStackActionResult>;
     docker_container_action(spec: TaskDockerContainerAction, ctx: TaskCtx): Promise<TaskDockerContainerActionResult>;
+    docker_containers_action(spec: TaskDockerContainersAction, ctx: TaskCtx): Promise<TaskDockerContainersActionResult>;
     docker_image_pull(spec: TaskDockerImagePull, ctx: TaskCtx): Promise<TaskDockerImagePullResult>;
     docker_compose_action(spec: TaskDockerComposeAction, ctx: TaskCtx): Promise<TaskDockerComposeActionResult>;
+    files_archive_create(spec: TaskFilesArchiveCreate, ctx: TaskCtx): Promise<TaskFilesArchiveCreateResult>;
+    files_archive_extract(spec: TaskFilesArchiveExtract, ctx: TaskCtx): Promise<TaskFilesArchiveExtractResult>;
     update_agent(spec: TaskUpdateAgent, ctx: TaskCtx): Promise<TaskUpdateAgentResult>;
     update_control_plane(spec: TaskUpdateControlPlane, ctx: TaskCtx): Promise<TaskUpdateControlPlaneResult>;
     debug_fake(spec: TaskDebugFake, ctx: TaskCtx): Promise<TaskDebugFakeResult>;

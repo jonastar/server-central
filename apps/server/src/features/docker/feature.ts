@@ -4,6 +4,8 @@ import type {
     TaskDockerComposeActionResult,
     TaskDockerContainerAction,
     TaskDockerContainerActionResult,
+    TaskDockerContainersAction,
+    TaskDockerContainersActionResult,
     TaskDockerImagePull,
     TaskDockerImagePullResult,
     TaskDockerStackAction,
@@ -12,6 +14,7 @@ import type {
 import {
     composeStackAction,
     dockerContainerAction,
+    dockerContainersAction,
     dockerContainerExec,
     dockerContainerInspect,
     dockerImageAction,
@@ -87,6 +90,11 @@ export const createDockerFeature = (fleet: Fleet, stacks: ComposeStackStore) => 
         async docker_container_action(spec: TaskDockerContainerAction, ctx: TaskCtx): Promise<TaskDockerContainerActionResult> {
             await dockerContainerAction(requireAgent(ctx, "docker_container_action"), spec.containerId, spec.action, ctx.log);
             return { kind: "docker_container_action" };
+        },
+
+        async docker_containers_action(spec: TaskDockerContainersAction, ctx: TaskCtx): Promise<TaskDockerContainersActionResult> {
+            await dockerContainersAction(requireAgent(ctx, "docker_containers_action"), spec.containerIds, spec.action, ctx.log);
+            return { kind: "docker_containers_action" };
         },
 
         async docker_image_pull(spec: TaskDockerImagePull, ctx: TaskCtx): Promise<TaskDockerImagePullResult> {

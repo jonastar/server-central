@@ -143,7 +143,7 @@ export function DetailedList({ children }: { children: ReactNode }) {
     return <div className={styles["detailed-list"]}>{children}</div>;
 }
 
-export function DetailedRow({ tone, title, badge, meta, secondary, actions, selected, busy, onClick }: {
+export function DetailedRow({ tone, title, badge, meta, secondary, actions, selected, busy, onClick, checked, onCheck }: {
     tone?: Tone;
     title: ReactNode;
     badge?: ReactNode;
@@ -154,17 +154,38 @@ export function DetailedRow({ tone, title, badge, meta, secondary, actions, sele
     selected?: boolean;
     busy?: boolean;
     onClick?: () => void;
+    /** Ticked for a bulk action. Distinct from `selected`, which is the one row
+     *  whose detail is open; the tick box appears only when `onCheck` is given. */
+    checked?: boolean;
+    /** Toggle the tick; `shift` says the click should extend a range. */
+    onCheck?: (shift: boolean) => void;
 }) {
     return (
         <div
             className={cx(
                 styles["detailed-row"],
                 onClick && styles["detailed-row-clickable"],
+                checked && styles["detailed-row-checked"],
                 selected && styles["detailed-row-selected"],
                 busy && styles["detailed-row-busy"],
             )}
             onClick={onClick}
         >
+            {/* Its own click target, like the actions: ticking a row must not
+                also open it. The whole cell takes the click, not just the box. */}
+            {onCheck && (
+                <span
+                    className={styles["detailed-check"]}
+                    onClick={(e) => { e.stopPropagation(); onCheck(e.shiftKey); }}
+                >
+                    <input
+                        type="checkbox"
+                        checked={checked ?? false}
+                        aria-label="Select"
+                        onChange={() => { /* handled on the cell */ }}
+                    />
+                </span>
+            )}
             {tone && <ToneDot tone={tone} className={styles["detailed-row-dot"]} />}
             <div className={styles["detailed-main"]}>
                 <div className={styles["detailed-line"]}>

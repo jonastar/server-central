@@ -14,7 +14,7 @@ re-document finished work here, and delete an item from this file once it lands.
   [doc/idea_host_dashboard.md](doc/idea_host_dashboard.md) §4. Also pending: proxy route
   reachability / cert state in the Proxy panel (needs the LE introspection listed under Reverse
   proxy), and thresholds (`DISK_WARN`, `SCRUB_STALE_MS`) as settings rather than constants.
-  - Dismissing attention items (e.g. a known-failed unit). Decided but not built: *snooze*
+  - Dismissing attention items (e.g. a known-failed unit). Decided but not built: _snooze_
     semantics (1 day / 1 week / until undone), stored per host on the control plane like the
     layout, gated by `panel.dashboard.write`; dismissed items stay under the "informational"
     toggle with undo. Needs one issue per failed unit and a stable key per issue
@@ -109,10 +109,11 @@ proxy, or in the app? Should there be a new port descriptor to help this? How sh
 
 ## Task system
 
-> Design spec: [docs/task-system.md](docs/task-system.md). Twenty-three kinds implemented —
-> `find_wan_ip` (control-plane + per-node), `cmd`, `exec`, `service_action`, the four docker
-> ones (`docker_stack_action`, `docker_container_action`, `docker_image_pull`,
-> `docker_compose_action`), `update_agent`, `debug_fake`, and thirteen `zfs_*` (pool, vdev,
+> Design spec: [docs/task-system.md](docs/task-system.md). Twenty-six kinds implemented —
+> `find_wan_ip` (control-plane + per-node), `cmd`, `exec`, `service_action`, the five docker
+> ones (`docker_stack_action`, `docker_container_action`, `docker_containers_action`,
+> `docker_image_pull`, `docker_compose_action`), the two archive ones (`files_archive_create`,
+> `files_archive_extract`), `update_agent`, `debug_fake`, and thirteen `zfs_*` (pool, vdev,
 > dataset, snapshot and scrub operations). Run history, task-scoped logs and their UI, run
 > timings, and the corner widget + live task modal are implemented. `TaskSchedule` is modelled
 > but has no operations behind it; schedules, cancel and resume all remain deferred.

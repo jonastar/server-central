@@ -1,6 +1,17 @@
-import type { DirEntry, FileContent, HostDevices, MountsState } from "@central/shared";
+import type {
+    DirEntry,
+    FileContent,
+    HostDevices,
+    MountsState,
+    TaskFilesArchiveCreate,
+    TaskFilesArchiveCreateResult,
+    TaskFilesArchiveExtract,
+    TaskFilesArchiveExtractResult,
+} from "@central/shared";
 import { defineFeature } from "../../feature";
 import type { Fleet } from "../../fleet";
+import { requireAgent, type TaskCtx } from "../../tasks/types";
+import { createArchive, extractArchive } from "./archive";
 import { getMounts } from "./host-mounts";
 import { listHostDevices } from "./host-devices";
 
@@ -54,6 +65,17 @@ export const createFilesFeature = (fleet: Fleet) => defineFeature({
          *  The compose editor's `devices:` picker is just its first caller. */
         async listDevices(data) {
             return listHostDevices(fleet.get(data.serverId));
+        },
+    },
+    tasks: {
+        async files_archive_create(spec: TaskFilesArchiveCreate, ctx: TaskCtx): Promise<TaskFilesArchiveCreateResult> {
+            await createArchive(requireAgent(ctx, "files_archive_create"), spec, ctx.log);
+            return { kind: "files_archive_create", archive: spec.archive };
+        },
+
+        async files_archive_extract(spec: TaskFilesArchiveExtract, ctx: TaskCtx): Promise<TaskFilesArchiveExtractResult> {
+            await extractArchive(requireAgent(ctx, "files_archive_extract"), spec, ctx.log);
+            return { kind: "files_archive_extract", dest: spec.dest };
         },
     },
 });

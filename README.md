@@ -29,6 +29,7 @@ proven, **unimplemented** = a plan. Full log in [changelog.md](changelog.md), op
     so unusable tabs grey out instead of erroring
 - **Docker management** (implemented, the most built-out part)
   - Containers, images, volumes, logs, inspect, exec, and an interactive shell into a container
+  - Bulk start/stop/restart/pause/remove across a selection of containers
   - **Compose stacks**: create, import, or adopt what's already running; up/down/restart/pull,
     stack-wide or per service
   - **Visual compose editor** validated against the Compose Specification and `docker compose
@@ -43,7 +44,7 @@ config`, with port/volume/env suggestions read from the image and a device picke
 - **Systemd management** (basics implemented)
   - Services list, start/stop/restart/enable/disable, unit file, logs
 - **File manager** (implemented)
-  - Browse, monaco editor, rename/move/delete/upload/download
+  - Browse, monaco editor, rename/move/delete/upload/download, zip/tar compress and extract
   - A **Mounts** view cross-referencing `findmnt`, `/etc/fstab` and ZFS `canmount`, so it can
     tell you a mount won't survive a reboot
 - **Terminal** (implemented) — real PTY per host, running as the caller's mapped system user

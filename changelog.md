@@ -14,6 +14,10 @@ feature may run longer; most don't earn it.
 
 ### Added
 
+- **Compress and extract in the file manager.** Pack a selection into `.zip` or `.tar.gz`, or unpack a zip/tar
+  archive into a folder, as tasks with a live file listing. Uses the host's `zip`/`unzip`/`tar`.
+- **Bulk container actions.** Tick containers in the list (shift-click for a range) to start, stop, restart,
+  pause, unpause or remove them in one run; each button only targets the containers it applies to.
 - **Restart policy in the compose visual editor covers `on-failure:N`.** A max-retries box appears
   for `on-failure`; an unrecognised value shows as such instead of a blank pick. `no` is written
   quoted so YAML 1.1 readers don't turn it into `false`.

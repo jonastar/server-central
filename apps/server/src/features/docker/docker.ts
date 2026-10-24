@@ -789,6 +789,42 @@ export async function dockerContainerAction(
     }
 }
 
+/**
+ * {@link dockerContainerAction} over several containers in one `docker` call.
+ * The CLI acts on each id independently (in parallel), prints the ones that
+ * worked to stdout and an error per one that didn't, and exits non-zero if any
+ * failed — so a refusal is reported without holding the others back.
+ */
+export async function dockerContainersAction(
+    server: HostAgent,
+    containerIds: string[],
+    action: ContainerAction,
+    onLog?: (text: string, stream?: "stdout" | "stderr") => void,
+): Promise<void> {
+    if (containerIds.length === 0) {
+        throw new Error("No containers selected");
+    }
+    for (const id of containerIds) {
+        if (!SAFE_ID_RE.test(id)) {
+            throw new Error(`Invalid container id: ${id}`);
+        }
+    }
+    const cmd = CONTAINER_VERBS.get(action);
+    if (cmd === undefined) {
+        throw new Error(`Unsupported container action: ${action}`);
+    }
+    const res = await runStreamingLines(server, ["docker", ...cmd, ...containerIds], onLog);
+    if (res.code !== 0) {
+        // Count by what worked: docker echoes each id it acted on to stdout,
+        // while stderr carries a daemon error per failure *plus* a closing
+        // "failed to <verb> containers: …" summary, so its lines over-count.
+        const done = new Set(res.stdout.split("\n").map((l) => l.trim()));
+        const failed = containerIds.filter((id) => !done.has(id)).length;
+        const reasons = res.stderr.split("\n").filter((l) => l.trim() && !/^failed to \w+ containers?:/i.test(l.trim())).join("\n");
+        throw new Error(`${failed} of ${containerIds.length} containers failed to ${action}: ${errorText({ stdout: "", stderr: reasons || res.stderr }) || `docker ${action} failed`}`);
+    }
+}
+
 export async function dockerContainerInspect(server: HostAgent, containerId: string): Promise<DockerContainerDetail> {
     if (!SAFE_ID_RE.test(containerId)) {
         throw new Error(`Invalid container id: ${containerId}`);

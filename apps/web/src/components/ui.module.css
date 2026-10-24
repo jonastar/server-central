@@ -395,6 +395,25 @@
     box-shadow: inset 3px 0 0 var(--accent);
 }
 
+/* Ticked for a bulk action — quieter than the open row, which still wins. */
+.detailed-row-checked {
+    background: color-mix(in srgb, var(--accent) 8%, var(--panel));
+}
+
+.detailed-check {
+    flex: none;
+    align-self: stretch;
+    display: flex;
+    align-items: center;
+    margin: -9px -6px -9px -14px;
+    padding: 0 6px 0 14px;
+    cursor: pointer;
+}
+
+.detailed-check input {
+    cursor: pointer;
+}
+
 .detailed-row-busy {
     opacity: 0.5;
 }

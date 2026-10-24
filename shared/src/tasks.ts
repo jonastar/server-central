@@ -12,7 +12,7 @@
 // version could swap these hand-written settings for zod schemas — the shape
 // carries over unchanged.)
 
-import type { ContainerAction, ServiceAction, StackAction, ZfsVdevType } from "./index";
+import type { ArchiveFormat, ContainerAction, ServiceAction, StackAction, ZfsVdevType } from "./index";
 
 /**
  * Run a program directly: `argv[0]` is resolved on PATH and the rest reach it as
@@ -72,6 +72,19 @@ export interface TaskDockerContainerAction {
     action: ContainerAction;
 }
 
+/**
+ * The same verbs as {@link TaskDockerContainerAction}, over a selection of
+ * containers: one `docker <verb> id…` call, which the CLI already fans out in
+ * parallel. One run rather than one per container, so a bulk stop is one entry
+ * in history and one spinner, and a container that refuses doesn't stop the
+ * rest — the run fails afterwards, naming what didn't go.
+ */
+export interface TaskDockerContainersAction {
+    kind: "docker_containers_action";
+    containerIds: string[];
+    action: ContainerAction;
+}
+
 /** `docker pull` a single image reference. */
 export interface TaskDockerImagePull {
     kind: "docker_image_pull";
@@ -95,6 +108,36 @@ export interface TaskDockerComposeAction {
     pullFirst?: boolean;
     /** Scope the action to one service instead of the whole project. */
     service?: string;
+}
+
+/**
+ * Pack entries of one directory into a new archive (`zip -r` or `tar -cz`).
+ * Member paths are relative to `dir`, so unpacking recreates the selection
+ * rather than its absolute location. A task rather than a call because packing
+ * a large tree takes as long as the disk does, which no request timeout fits.
+ */
+export interface TaskFilesArchiveCreate {
+    kind: "files_archive_create";
+    /** Absolute folder the entries live in. */
+    dir: string;
+    /** Names inside `dir` — plain names, no slashes. */
+    names: string[];
+    /** Absolute path of the archive to write. Refused if it already exists:
+     *  `zip` would otherwise add to it rather than replace it. */
+    archive: string;
+    format: ArchiveFormat;
+}
+
+/** Unpack a `.zip` or tar archive (any compression `tar` recognises) into a folder. */
+export interface TaskFilesArchiveExtract {
+    kind: "files_archive_extract";
+    /** Absolute path of the archive; its name decides how it's read. */
+    archive: string;
+    /** Absolute folder to unpack into, created if missing. */
+    dest: string;
+    /** Replace files that already exist. Off, an existing file is left alone
+     *  (zip) or reported as an error (tar). */
+    overwrite: boolean;
 }
 
 /** Update an installed agent to the control plane's current AGENT_VERSION
@@ -242,8 +285,11 @@ export type TaskSpec =
     | TaskServiceAction
     | TaskDockerStackAction
     | TaskDockerContainerAction
+    | TaskDockerContainersAction
     | TaskDockerImagePull
     | TaskDockerComposeAction
+    | TaskFilesArchiveCreate
+    | TaskFilesArchiveExtract
     | TaskUpdateAgent
     | TaskUpdateControlPlane
     | TaskDebugFake
@@ -303,6 +349,10 @@ export interface TaskDockerContainerActionResult {
     kind: "docker_container_action";
 }
 
+export interface TaskDockerContainersActionResult {
+    kind: "docker_containers_action";
+}
+
 /** Unlike the other docker/service actions, a failed pull isn't an exception —
  *  `ok: false` is a normal (successful-run) result, same as the RPC it replaced. */
 export interface TaskDockerImagePullResult {
@@ -313,6 +363,16 @@ export interface TaskDockerImagePullResult {
 
 export interface TaskDockerComposeActionResult {
     kind: "docker_compose_action";
+}
+
+export interface TaskFilesArchiveCreateResult {
+    kind: "files_archive_create";
+    archive: string;
+}
+
+export interface TaskFilesArchiveExtractResult {
+    kind: "files_archive_extract";
+    dest: string;
 }
 
 /** Confirms the agent acknowledged the update, not that it finished — the
@@ -396,8 +456,11 @@ export type TaskResult =
     | TaskServiceActionResult
     | TaskDockerStackActionResult
     | TaskDockerContainerActionResult
+    | TaskDockerContainersActionResult
     | TaskDockerImagePullResult
     | TaskDockerComposeActionResult
+    | TaskFilesArchiveCreateResult
+    | TaskFilesArchiveExtractResult
     | TaskUpdateAgentResult
     | TaskUpdateControlPlaneResult
     | TaskDebugFakeResult

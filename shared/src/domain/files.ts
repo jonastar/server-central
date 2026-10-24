@@ -62,6 +62,36 @@ export interface FileContent {
     mimeType?: string;
 }
 
+// ---- Archives ----------------------------------------------------------------------
+
+/** What the file manager can pack a selection into. */
+export type ArchiveFormat = "zip" | "tar.gz";
+
+export const ARCHIVE_EXTENSIONS: Record<ArchiveFormat, string> = { "zip": ".zip", "tar.gz": ".tar.gz" };
+
+/** Which tool reads an archive. Every compressed tar goes to `tar`, which
+ *  recognises the compression itself on extraction. */
+export type ArchiveReader = "zip" | "tar";
+
+const TAR_SUFFIX_RE = /\.(tar|tar\.gz|tgz|tar\.bz2|tbz2?|tar\.xz|txz|tar\.zst|tzst)$/i;
+
+/** How an archive with this name would be unpacked, or null if it isn't one
+ *  the file manager can extract. Decided by name alone: it's what the operator
+ *  sees, and a misnamed file fails with the tool's own error. */
+export function archiveReaderFor(name: string): ArchiveReader | null {
+    if (/\.zip$/i.test(name)) {
+        return "zip";
+    }
+    return TAR_SUFFIX_RE.test(name) ? "tar" : null;
+}
+
+/** The name with its archive extension removed — `site.tar.gz` → `site` — for
+ *  the folder an archive unpacks into by default. */
+export function archiveStem(name: string): string {
+    const stem = name.replace(/\.zip$/i, "").replace(TAR_SUFFIX_RE, "");
+    return stem || name;
+}
+
 // ---- Mounts ------------------------------------------------------------------------
 //
 // Every real (non-pseudo) filesystem currently mounted on a host — driven by
