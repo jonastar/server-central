@@ -181,13 +181,13 @@ describe("userCan", () => {
 
 describe("isValidPermission", () => {
     test("accepts nodes and prefix wildcards", () => {
-        for (const ok of ["*", "panel.terminal", "panel.files.read", "app.immich.*", "app.immich.user"]) {
+        for (const ok of ["*", "panel.terminal", "panel.files.read", "app.immich.*", "app.immich.user", "app.paperless-ngx.user", "app.my_app.read-only", "app.2fauth.*"]) {
             expect(isValidPermission(ok)).toBe(true);
         }
     });
 
     test("rejects shapes the matcher can't reason about", () => {
-        for (const bad of ["", ".", "panel.", "panel..read", "*.admin", "app.*.admin", "panel files", "-panel.terminal"]) {
+        for (const bad of ["", ".", "panel.", "panel..read", "*.admin", "app.*.admin", "panel files", "-panel.terminal", "app.-x.user", "app.x.user-*"]) {
             expect(isValidPermission(bad as Permission)).toBe(false);
         }
     });

@@ -384,6 +384,10 @@ export const SESSION_OPS = [
     "oidc/getDeviceRequest",
     "oidc/approveDevice",
     "oidc/denyDevice",
+    // The proxy sign-in gate: the route's own policy decides who passes, and
+    // the people it exists for typically hold no `panel.*` node at all.
+    "proxy/getGateRequest",
+    "proxy/issueGateTicket",
 ] as const satisfies readonly ApiOp[];
 
 // ---- Exhaustiveness ----------------------------------------------------------
@@ -559,9 +563,11 @@ export function hasAnyPermission(held: readonly Permission[], required: readonly
 
 /** Shape check for a node a human typed: dotted lowercase segments, optionally
  *  ending in `.*`, or the bare `*`. Says nothing about whether it exists — only
- *  `panel.*` has a registry to check against, and `app.*` deliberately doesn't. */
+ *  `panel.*` has a registry to check against, and `app.*` deliberately doesn't.
+ *  Segments after the first take what an App's slug and role names can hold
+ *  (`app.paperless-ngx.user`), or the App could never be granted. */
 export function isValidPermission(value: string): boolean {
-    return value === "*" || /^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)*(\.\*)?$/i.test(value);
+    return value === "*" || /^[a-z][a-z0-9]*(\.[a-z0-9][a-z0-9_-]*)*(\.\*)?$/i.test(value);
 }
 
 // ---- Roles ---------------------------------------------------------------------

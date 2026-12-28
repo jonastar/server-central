@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import type { ComposeStack, ProxyRoute, ProxyRouteTarget, ServerEntry } from "@central/shared";
+import type { App, ComposeStack, ProxyRoute, ProxyRouteAuth, ProxyRouteTarget, ServerEntry } from "@central/shared";
 import { PROXY_NETWORK, proxyNetworkAlias } from "@central/shared";
 import { api } from "../api";
 import { runTaskAndWait } from "../taskRun";
@@ -59,6 +59,11 @@ function readCompose(text: string): ComposeInfo {
     return info;
 }
 
+/** Comma- or whitespace-separated list → trimmed, non-empty entries. */
+function splitList(value: string): string[] {
+    return value.split(/[\s,]+/).map((v) => v.trim()).filter(Boolean);
+}
+
 function nodeName(servers: ServerEntry[], nodeId: string): string {
     return servers.find((s) => s.id === nodeId)?.name ?? nodeId;
 }
@@ -86,12 +91,23 @@ export function ProxyRouteModal({ servers, proxyNodeId, existing, preset, onClos
     const [scheme, setScheme] = useState<"http" | "https">(initialTarget?.scheme ?? "http");
     const [skipVerify, setSkipVerify] = useState(initialTarget?.insecureSkipVerify ?? false);
     const [enabled, setEnabled] = useState(existing?.enabled ?? true);
+    const [gated, setGated] = useState(existing?.auth !== undefined);
+    const [gateAppId, setGateAppId] = useState(existing?.auth?.appId ?? "");
+    const [gatePermissions, setGatePermissions] = useState(existing?.auth?.requirePermissions.join(", ") ?? "");
+    const [bypassPaths, setBypassPaths] = useState(existing?.auth?.bypassPaths.join(", ") ?? "");
+    const [forwardIdentity, setForwardIdentity] = useState(existing?.auth?.forwardIdentity ?? false);
+    const [apps, setApps] = useState<App[]>([]);
     const [error, setError] = useState<string | null>(null);
     const [busy, setBusy] = useState<string | null>(null);
 
     const [stacks, setStacks] = useState<ComposeStack[] | null>(null);
     const [compose, setCompose] = useState<ComposeInfo | null>(null);
     const [composeError, setComposeError] = useState<string | null>(null);
+
+    useEffect(() => {
+        // Only for the gate's App picker; without it, permission patterns still work.
+        api("apps", "list", undefined).then(setApps).catch(() => setApps([]));
+    }, []);
 
     useEffect(() => {
         api("compose", "list", undefined)
@@ -229,11 +245,20 @@ export function ProxyRouteModal({ servers, proxyNodeId, existing, preset, onClos
 
             setBusy("Saving…");
             const prefix = pathPrefix.trim();
+            const auth: ProxyRouteAuth | null = gated
+                ? {
+                    ...(gateAppId ? { appId: gateAppId } : {}),
+                    requirePermissions: splitList(gatePermissions),
+                    bypassPaths: splitList(bypassPaths),
+                    forwardIdentity,
+                }
+                : null;
             const route: Omit<ProxyRoute, "id"> = {
                 host: host.trim().toLowerCase(),
                 ...(prefix ? { pathPrefix: prefix } : {}),
                 target,
                 enabled,
+                ...(auth ? { auth } : {}),
             };
             if (existing) {
                 await api("proxy", "updateRoute", { route: { ...route, id: existing.id } });
@@ -364,6 +389,21 @@ export function ProxyRouteModal({ servers, proxyNodeId, existing, preset, onClos
                         Skip upstream TLS verification (self-signed upstream cert)
                     </label>
                 )}
+                <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, marginBottom: 12 }}>
+                    <input type="checkbox" checked={gated} onChange={(e) => setGated(e.target.checked)} />
+                    Require sign-in (Server Central checks every request before it reaches the app)
+                </label>
+                {gated && <GateFields
+                    apps={apps}
+                    appId={gateAppId}
+                    setAppId={setGateAppId}
+                    permissions={gatePermissions}
+                    setPermissions={setGatePermissions}
+                    bypassPaths={bypassPaths}
+                    setBypassPaths={setBypassPaths}
+                    forwardIdentity={forwardIdentity}
+                    setForwardIdentity={setForwardIdentity}
+                />}
                 <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
                     <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
                     Enabled
@@ -376,5 +416,67 @@ export function ProxyRouteModal({ servers, proxyNodeId, existing, preset, onClos
                 </div>
             </form>
         </Modal>
+    );
+}
+
+/** The gate's policy: who passes, which paths skip it, and whether the app is
+ *  told who they are. Phrased as the sentence the admin has to get right —
+ *  "who can reach this" — since a mistake here is either a lockout or a hole. */
+function GateFields({ apps, appId, setAppId, permissions, setPermissions, bypassPaths, setBypassPaths, forwardIdentity, setForwardIdentity }: {
+    apps: App[];
+    appId: string;
+    setAppId: (v: string) => void;
+    permissions: string;
+    setPermissions: (v: string) => void;
+    bypassPaths: string;
+    setBypassPaths: (v: string) => void;
+    forwardIdentity: boolean;
+    setForwardIdentity: (v: boolean) => void;
+}) {
+    const app = apps.find((a) => a.id === appId) ?? null;
+    const extra = splitList(permissions);
+    const bypass = splitList(bypassPaths);
+    const who = [
+        ...(app ? [`app.${app.slug}.*`] : []),
+        ...extra,
+    ];
+    return (
+        <div style={{ borderLeft: "2px solid var(--border)", paddingLeft: 12, marginBottom: 12 }}>
+            <label className={shared["login-field"]}>
+                <span>App</span>
+                <select value={appId} onChange={(e) => setAppId(e.target.value)}>
+                    <option value="">None — decide by permissions below</option>
+                    {apps.map((a) => <option key={a.id} value={a.id}>{a.name} (app.{a.slug}.*)</option>)}
+                </select>
+            </label>
+            <label className={shared["login-field"]}>
+                <span>{app ? "Also admit holders of (optional)" : "Admit holders of (optional)"}</span>
+                <input value={permissions} onChange={(e) => setPermissions(e.target.value)} placeholder="app.photos.*, app.family.user" />
+            </label>
+            <p className={shared.dim} style={{ fontSize: 12, marginTop: -4, marginBottom: 12 }}>
+                {who.length === 0
+                    ? <>Anyone who can sign in to Server Central can reach this route.</>
+                    : <>Only accounts holding {who.map((w, i) => <span key={w}>{i > 0 ? " or " : ""}<code>{w}</code></span>)} can reach this route.</>}
+            </p>
+            <label className={shared["login-field"]}>
+                <span>Bypass paths (optional)</span>
+                <input value={bypassPaths} onChange={(e) => setBypassPaths(e.target.value)} placeholder="/api" />
+            </label>
+            {bypass.length > 0 && (
+                <p style={{ fontSize: 12, color: "var(--warn)", marginTop: -4, marginBottom: 12 }}>
+                    Requests to {bypass.map((b, i) => <span key={b}>{i > 0 ? ", " : ""}<code>{b}</code></span>)} skip
+                    the gate and rely on the app's own login — use this for clients that can't do a browser sign-in,
+                    like a phone app.
+                </p>
+            )}
+            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+                <input type="checkbox" checked={forwardIdentity} onChange={(e) => setForwardIdentity(e.target.checked)} />
+                Pass identity headers to the app (<code>Remote-User</code>, <code>Remote-Email</code>, …)
+            </label>
+            <p className={shared.dim} style={{ fontSize: 12, marginTop: 4, marginBottom: 0 }}>
+                Only for apps built to trust them. Apps without this still show their own login after the gate —
+                set them up for SSO against Server Central to make that automatic.
+            </p>
+        </div>
     );
 }

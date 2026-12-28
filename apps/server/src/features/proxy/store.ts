@@ -2,7 +2,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { ProxyApplyResult, ProxyConfig, ProxyRoute } from "@central/shared";
-import { PROXY_ALIAS_RE } from "@central/shared";
+import { isValidPermission, PROXY_ALIAS_RE } from "@central/shared";
 import { CONFIG_DIR, writeFileAtomic } from "../../config";
 
 interface ProxyPersisted {
@@ -58,6 +58,21 @@ function validateRoute(route: Omit<ProxyRoute, "id">, config: ProxyConfig | null
         default:
             throw new Error(`Unknown route target kind: ${(target as { kind?: unknown }).kind}`);
     }
+    if (route.auth) {
+        for (const p of route.auth.requirePermissions) {
+            if (!isValidPermission(p)) {
+                throw new Error(`Invalid permission pattern: ${p || "(empty)"}`);
+            }
+        }
+        for (const p of route.auth.bypassPaths) {
+            // "/" would bypass the whole host — that's an ungated route, and
+            // should look like one rather than like a gate with a hole the
+            // size of the gate.
+            if (!/^\/[^\s]+$/.test(p)) {
+                throw new Error(`Bypass path must start with "/", contain no spaces, and not be "/" alone: ${p || "(empty)"}`);
+            }
+        }
+    }
 }
 
 /**
@@ -111,6 +126,15 @@ export class ProxyStore {
             }
             if (config.httpPort !== undefined && config.httpPort === config.httpsPort) {
                 throw new Error("HTTP and HTTPS ports must differ");
+            }
+            if (config.controlPlaneAddress !== undefined) {
+                // Rendered into Caddy's upstream dial as-is, so it has to be
+                // exactly host:port — no scheme, no path.
+                const m = /^([a-z0-9.-]+|\[[0-9a-f:]+\]):(\d+)$/i.exec(config.controlPlaneAddress);
+                if (!m) {
+                    throw new Error(`Control-plane address must be host:port, e.g. 10.0.0.2:4141 — got ${config.controlPlaneAddress || "(empty)"}`);
+                }
+                validatePort(Number(m[2]), "control-plane port");
             }
             // Same rule as validateRoute, from the other side: moving the proxy
             // would strand every container route on the old node.

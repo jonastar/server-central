@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ProxyConfig, ProxyRoute } from "@central/shared";
-import { PROXY_NETWORK } from "@central/shared";
-import { deployStatusFromLog, PROXY_DEPLOY_DONE, proxyDeployScript, renderCaddyConfig } from "../../src/features/proxy/caddy";
+import { GATE_CALLBACK_PATH, GATE_COOKIE, GATE_VERIFY_PATH, PROXY_NETWORK } from "@central/shared";
+import { deployStatusFromLog, GATE_IDENTITY_HEADERS, PROXY_DEPLOY_DONE, proxyDeployScript, renderCaddyConfig } from "../../src/features/proxy/caddy";
 
 // The renderer is the contract between SC's route model and Caddy: what it
 // emits is exactly what gets POSTed to /load. These pin the parts that would
@@ -158,4 +158,82 @@ test("a finished chain that left no container is the failure, and says why", () 
 
 test("no recent log at all is simply not deployed", () => {
     expect(deployStatusFromLog("")).toEqual({ present: false });
+});
+
+// Forward auth. The shape is `caddy adapt`'s expansion of `forward_auth`
+// (Caddy 2.10); what's pinned here is the part that's a vulnerability when
+// wrong rather than merely a broken route: ordering, header stripping, and
+// the bypass paths staying ahead of the gate.
+
+const cp = () => "10.0.0.2:4141";
+
+test("ungated configs never ask for the control-plane address", () => {
+    expect(() => renderCaddyConfig(config, [route({ host: "a.example.com" })], resolve, () => {
+        throw new Error("must not be consulted");
+    })).not.toThrow();
+});
+
+test("a gated route checks with the control plane before proxying, and strips what it must", () => {
+    const gated = route({ id: "r1", host: "photos.example.com", auth: { requirePermissions: [], bypassPaths: [], forwardIdentity: false } });
+    const out = renderCaddyConfig(config, [gated], resolve, cp) as Rendered;
+    const routes = out.apps.http.servers.sc.routes;
+
+    // The callback comes first, on the host root, to the control plane.
+    expect(routes[0]).toEqual({
+        match: [{ host: ["photos.example.com"], path: [GATE_CALLBACK_PATH] }],
+        handle: [{ handler: "reverse_proxy", upstreams: [{ dial: "10.0.0.2:4141" }] }],
+        terminal: true,
+    });
+
+    const [strip, sub] = routes[1].handle as [Record<string, unknown>, { routes: Array<{ handle: Array<Record<string, unknown>> }> }];
+    // Inbound identity headers go before anything else can read them.
+    expect(strip).toEqual({ handler: "headers", request: { delete: GATE_IDENTITY_HEADERS } });
+
+    const [auth, cookie, upstream] = sub.routes[0].handle;
+    expect(auth.handler).toBe("reverse_proxy");
+    expect(auth.upstreams).toEqual([{ dial: "10.0.0.2:4141" }]);
+    expect(auth.rewrite).toEqual({ method: "GET", uri: `${GATE_VERIFY_PATH}?route=r1` });
+    expect(auth.headers).toEqual({ request: { set: { "X-Forwarded-Method": ["{http.request.method}"], "X-Forwarded-Uri": ["{http.request.uri}"] } } });
+    // forwardIdentity off: a 2xx continues to the app, and copies nothing.
+    expect(auth.handle_response).toEqual([{ match: { status_code: [2] }, routes: [{ handle: [{ handler: "vars" }] }] }]);
+    // The gate cookie is removed after the check and before the app.
+    expect(cookie).toEqual({ handler: "headers", request: { replace: { Cookie: [{ search_regexp: `${GATE_COOKIE}=[^;]*(; *)?`, replace: "" }] } } });
+    expect(upstream).toEqual({ handler: "reverse_proxy", upstreams: [{ dial: "10.0.0.6:8096" }] });
+});
+
+test("forwardIdentity copies each identity header only when the control plane set it", () => {
+    const gated = route({ host: "wiki.example.com", auth: { requirePermissions: [], bypassPaths: [], forwardIdentity: true } });
+    const out = renderCaddyConfig(config, [gated], resolve, cp) as Rendered;
+    const sub = out.apps.http.servers.sc.routes[1].handle[1] as { routes: Array<{ handle: Array<{ handle_response: Array<{ routes: unknown[] }> }> }> };
+    const copies = sub.routes[0].handle[0].handle_response[0].routes.slice(1);
+    expect(copies).toHaveLength(GATE_IDENTITY_HEADERS.length);
+    expect(copies[0]).toEqual({
+        handle: [{ handler: "headers", request: { set: { "Remote-User": ["{http.reverse_proxy.header.Remote-User}"] } } }],
+        match: [{ not: [{ vars: { "{http.reverse_proxy.header.Remote-User}": [""] } }] }],
+    });
+});
+
+test("bypass paths skip the gate, ahead of it, and still lose the gate cookie", () => {
+    const gated = route({ host: "photos.example.com", auth: { requirePermissions: [], bypassPaths: ["/api"], forwardIdentity: false } });
+    const out = renderCaddyConfig(config, [gated], resolve, cp) as Rendered;
+    const sub = out.apps.http.servers.sc.routes[1].handle[1] as { routes: Array<{ match?: unknown; handle: Array<Record<string, unknown>>; terminal?: boolean }> };
+    expect(sub.routes).toHaveLength(2);
+    expect(sub.routes[0].match).toEqual([{ path: ["/api/*", "/api"] }]);
+    expect(sub.routes[0].terminal).toBe(true);
+    expect(sub.routes[0].handle.map((h) => h.handler)).toEqual(["headers", "reverse_proxy"]);
+    expect(sub.routes[0].handle[1].rewrite).toBeUndefined();
+    // The gated catch-all is last.
+    expect(sub.routes[1].match).toBeUndefined();
+});
+
+test("a gated route with a path prefix still gets the callback at the host root", () => {
+    const out = renderCaddyConfig(config, [
+        route({ host: "app.example.com" }),
+        route({ host: "app.example.com", pathPrefix: "/admin", auth: { requirePermissions: [], bypassPaths: [], forwardIdentity: false } }),
+    ], resolve, cp) as Rendered;
+    const routes = out.apps.http.servers.sc.routes;
+    expect(routes[0].match[0]).toEqual({ host: ["app.example.com"], path: [GATE_CALLBACK_PATH] });
+    expect(routes.map((r) => r.match[0].path?.[1] ?? r.match[0].path?.[0] ?? "(none)")).toEqual([GATE_CALLBACK_PATH, "/admin", "(none)"]);
+    // Only one callback per host, however many gated routes share it.
+    expect(routes.filter((r) => r.match[0].path?.[0] === GATE_CALLBACK_PATH)).toHaveLength(1);
 });

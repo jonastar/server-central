@@ -1,6 +1,7 @@
 import type { AuthContext } from "../../auth";
 import { defineFeature } from "../../feature";
 import type { OidcStore } from "../oidc/store";
+import type { ProxyStore } from "../proxy/store";
 import type { AppStore } from "./store";
 
 // The spine of the App system (doc/idea_app_system.md): identity and declared
@@ -8,7 +9,7 @@ import type { AppStore } from "./store";
 // no runtime — start/stop, directories and volumes arrive with Apps v1, on this
 // same record.
 
-export const createAppsFeature = (apps: AppStore, oidc: OidcStore) => defineFeature({
+export const createAppsFeature = (apps: AppStore, oidc: OidcStore, proxy: ProxyStore) => defineFeature({
     id: "apps",
     name: "Apps",
     description: "The apps this installation runs, and the role names each one understands.",
@@ -34,7 +35,10 @@ export const createAppsFeature = (apps: AppStore, oidc: OidcStore) => defineFeat
             // Counted here rather than in the store: which stores reference an
             // App is composition knowledge, the same way `deleteRole` is handed
             // its holder count instead of reaching into AuthStore.
-            const referencing = oidc.listClients().filter((c) => c.appId === data.appId).length;
+            // Proxy routes count too: a gate linked to a missing App denies
+            // everyone, which is safe but is an outage nobody asked for.
+            const referencing = oidc.listClients().filter((c) => c.appId === data.appId).length
+                + proxy.routes.filter((r) => r.auth?.appId === data.appId).length;
             await apps.delete(data.appId, referencing);
         },
     },

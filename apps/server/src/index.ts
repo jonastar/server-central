@@ -28,6 +28,7 @@ import { DashboardStore } from "./features/dashboard/store";
 import { createDashboardFeature } from "./features/dashboard/feature";
 import { FleetSummaryCollector } from "./features/dashboard/fleet-summary";
 import { ProxyStore } from "./features/proxy/store";
+import { GateStore, ProxyGate } from "./features/proxy/gate";
 import { createProxyFeature } from "./features/proxy/feature";
 import { createServersFeature } from "./features/servers/feature";
 import { createSettingsFeature } from "./features/settings/feature";
@@ -162,11 +163,27 @@ const deviceStore = new DeviceCodeStore();
 // Deleting an account or resetting its password must take its app access with
 // it; without this the browser session goes and an app holding a refresh token
 // keeps minting access tokens for it.
-auth.onUserCredentialsRevoked((userId) => refreshStore.revokeForUser(userId));
+//
+// The proxy gate's per-host sessions go the same way, and also die with the SC
+// session they were minted from when that one is signed out or revoked.
+const gateStore = new GateStore();
+auth.onUserCredentialsRevoked(async (userId) => {
+    await refreshStore.revokeForUser(userId);
+    await gateStore.revokeForUser(userId);
+});
+auth.onSessionEnded((sessionId) => gateStore.revokeForParent(sessionId));
 const dashboardStore = new DashboardStore();
 const fleetSummary = new FleetSummaryCollector(fleet, { registeredStacks: () => stackStore.list() });
 const proxyStore = new ProxyStore();
-const proxyManager = new ProxyManager(fleet, proxyStore);
+const httpPort = Number(process.env.PORT) || 4141;
+const proxyManager = new ProxyManager(fleet, proxyStore, appStore, httpPort);
+const proxyGate = new ProxyGate({
+    routes: () => proxyStore.routes,
+    store: gateStore,
+    auth,
+    apps: appStore,
+    primaryUrl: async () => (await readConfig()).primaryUrl ?? null,
+});
 
 // ---- Features -------------------------------------------------------------------
 //
@@ -192,10 +209,10 @@ const baseFeatures = defineFeatures(
     createTerminalFeature(),
     createDebugFeature(),
     createAuthFeature(auth, roleStore),
-    createAppsFeature(appStore, oidcStore),
+    createAppsFeature(appStore, oidcStore, proxyStore),
     createOidcFeature(oidcStore, auth, appStore, refreshStore, deviceStore),
     createDashboardFeature(dashboardStore, fleetSummary),
-    createProxyFeature(proxyManager, proxyStore),
+    createProxyFeature(proxyManager, proxyStore, proxyGate, gateStore, auth),
     createServersFeature(fleet, nodeServer),
     createSettingsFeature(nodeServer, oidcStore, applyAllowedOrigins, applyTrustedProxies, trustedProxiesLocked),
 );
@@ -305,7 +322,7 @@ const MAX_REQUEST_BODY_BYTES = UPLOAD_REQUEST_BYTES + 16 * 1024 * 1024;
 const bindHost = process.env.SC_BIND || startupConfig.bindHost;
 
 const server = Bun.serve<WsData>({
-    port: Number(process.env.PORT) || 4141,
+    port: httpPort,
     ...(bindHost ? { hostname: bindHost } : {}),
     maxRequestBodySize: MAX_REQUEST_BODY_BYTES,
     async fetch(req, serverCtx) {

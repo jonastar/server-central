@@ -9,6 +9,7 @@ import { OidcStore } from "../../src/features/oidc/store";
 import { RefreshTokenStore } from "../../src/features/oidc/refresh";
 import { DeviceCodeStore } from "../../src/features/oidc/device";
 import { oidcHttpRoutes } from "../../src/features/oidc/feature";
+import { GATE_CALLBACK_PATH, GATE_VERIFY_PATH } from "@central/shared";
 
 /**
  * `DEV_SERVER_API_PREFIXES` is the one place the split between "the control
@@ -51,6 +52,13 @@ describe("dev server proxy coverage", () => {
         // of the consent screen, which is the mirror image of the bug above.
         expect(covered("/oidc/authorize")).toBe(false);
         expect(covered("/device")).toBe(false);
+        // Same for the proxy gate's sign-in page.
+        expect(covered("/gate")).toBe(false);
+    });
+
+    test("the proxy gate's raw routes are proxied", () => {
+        expect(covered(GATE_VERIFY_PATH)).toBe(true);
+        expect(covered(GATE_CALLBACK_PATH)).toBe(true);
     });
 
     test("no other feature has quietly grown raw HTTP routes", async () => {
@@ -69,6 +77,6 @@ describe("dev server proxy coverage", () => {
                 owners.push(entry.name);
             }
         }
-        expect(owners.sort()).toEqual(["oidc"]);
+        expect(owners.sort()).toEqual(["oidc", "proxy"]);
     });
 });

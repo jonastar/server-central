@@ -1,7 +1,10 @@
 # Proxy auth gateway (forward auth, roles, SSO)
 
-Status: idea / design. Not yet scheduled. Nothing here is decided — every section
-carries options and the questions that pick between them.
+Status: forward auth **implemented 2026-10-24** (§2 option C, §3 option A, per-route
+policy in place of §4's route groups) — `features/proxy/gate.ts`, renderer in `caddy.ts`,
+`/gate` in the SPA. §5 auto-continue and §7 device tokens remain design; follow-ups are
+tracked in `next.md`. Sections below keep their options for the record, with what was
+chosen noted inline.
 
 Fills deferral item 4 of [idea_reverse_proxy.md](idea_reverse_proxy.md)
 ("`forward_auth` role gating on routes"), and consumes Part 1 of
@@ -401,6 +404,15 @@ model. It also survives a hostile or compromised sibling subdomain, which B does
 is the smaller change), C's handshake designed but not built — note that C's ticket flow is
 *also* what B needs the first time, so B is the front half of C rather than a dead end.
 
+**Decided 2026-10-24: C.** It works wherever SC itself is hosted (B needs SC on the apps'
+apex domain), keeps a leaked cookie to one host, and has no `cookieDomain` to misconfigure.
+The extra redirect per app is invisible when an SC session exists, because `/gate` mints the
+ticket without a confirm screen. As built: tickets are 60 s, single-use and bound to the host,
+and carry the return path themselves, so the callback can't be an open redirect. Gate sessions
+are separate records, stored as token digests, idle-expire after 30 days, and end when their
+parent SC session is signed out or revoked (not when it idle-expires). Policy is evaluated on
+every request, so a revoked grant takes effect on the next request.
+
 ### The gate page has a wrinkle worth knowing
 
 Step 2 above lands on SC as a **plain top-level browser navigation**, and SC's own session
@@ -480,6 +492,10 @@ Worth naming the thing that changes when C lands: `sc-auth` holds a replica of l
 sessions, so it is a second place credentials live, on the node most exposed to the
 internet. That's a real trade against the availability win, not a free upgrade.
 
+As built: the subrequest is `GET /.sc-auth/verify?route=<id>`. The route id in the URI
+means SC never re-derives which route a request hit. Not signed in → 302 to `/gate` for
+GET/HEAD, 401 otherwise. Unknown/ungated route or a missing linked App → 403 (fail closed).
+
 ### How Caddy reaches SC
 
 Not obvious, and it needs a config field either way. `primaryUrl` sends the subrequest back
@@ -488,6 +504,9 @@ proxy and depends on public DNS resolving from inside the container. Better is a
 dial to the control plane's LAN address, which SC can resolve when its own host is enrolled
 (the `embedded` agent's node id). Question: is that reliable enough, or does this want an
 explicit `internalUrl` in `Config` next to `primaryUrl`/`domain`?
+
+**Built as both:** the embedded node's LAN IP plus SC's HTTP port by default, with
+`ProxyConfig.controlPlaneAddress` as an override (proxy settings).
 
 ### Endpoint shape
 
@@ -520,6 +539,12 @@ and answers:
 ---
 
 ## 4. Config generation and route groups
+
+**As built (2026-10-24): per route, not groups.** Host-only cookies (§2 C) removed the
+group's main job, which was being the cookie scope. So the policy sits on the route as
+`ProxyRoute.auth` (`appId`, `requirePermissions`, `bypassPaths`, `forwardIdentity`). A linked
+App admits `app.<slug>.*`; empty admits any signed-in user. Groups can return later as a way
+to share one policy across routes.
 
 ### Data model sketch
 

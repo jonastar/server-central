@@ -108,6 +108,9 @@ describe("registry integrity", () => {
         // your own account already does. Gating them on a panel node would mean
         // an account that can sign into an app in a browser cannot sign the same
         // app in on a television.
+        // The proxy two are the `/gate` page, the same shape again: they turn
+        // your session into a gate cookie for a route whose own policy decides
+        // whether you pass, and refuse to mint one when it doesn't.
         expect(anyUser).toEqual([
             "auth/logout",
             "auth/me",
@@ -116,6 +119,8 @@ describe("registry integrity", () => {
             "oidc/denyDevice",
             "oidc/getAuthorizeRequest",
             "oidc/getDeviceRequest",
+            "proxy/getGateRequest",
+            "proxy/issueGateTicket",
         ]);
     });
 });

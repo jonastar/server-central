@@ -26,6 +26,7 @@ function ConfigModal({ servers, current, onClose, onSaved }: {
     const [acmeEmail, setAcmeEmail] = useState(current?.acmeEmail ?? "");
     const [httpPort, setHttpPort] = useState(current?.httpPort ? String(current.httpPort) : "");
     const [httpsPort, setHttpsPort] = useState(current?.httpsPort ? String(current.httpsPort) : "");
+    const [controlPlaneAddress, setControlPlaneAddress] = useState(current?.controlPlaneAddress ?? "");
     const [error, setError] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
 
@@ -44,6 +45,9 @@ function ConfigModal({ servers, current, onClose, onSaved }: {
             }
             if (httpsPort.trim()) {
                 config.httpsPort = Number(httpsPort.trim());
+            }
+            if (controlPlaneAddress.trim()) {
+                config.controlPlaneAddress = controlPlaneAddress.trim();
             }
             await api("proxy", "setConfig", { config });
             onSaved();
@@ -97,6 +101,14 @@ function ConfigModal({ servers, current, onClose, onSaved }: {
                         these host ports for external hostnames.
                     </p>
                 )}
+                <label className={shared["login-field"]}>
+                    <span>Control-plane address for sign-in gated routes (optional)</span>
+                    <input value={controlPlaneAddress} onChange={(e) => setControlPlaneAddress(e.target.value)} placeholder="Automatic — this host's LAN address" />
+                </label>
+                <p style={{ fontSize: 12, color: colorVars.muted, margin: "-4px 0 8px" }}>
+                    The <code>host:port</code> the proxy dials to check sign-ins. Set it if the automatic address
+                    isn't reachable from the proxy container.
+                </p>
                 <div className={shared["modal-actions"]} style={{ marginTop: 16 }}>
                     <button className={shared.btn} type="button" onClick={onClose}>Cancel</button>
                     <button className={cx(shared.btn, shared["btn-primary"])} type="submit" disabled={busy || !nodeId}>
@@ -144,6 +156,7 @@ export function ProxyView({ onNavigate }: { onNavigate: (route: Route) => void }
     const config = state?.config ?? null;
     const container = state?.container ?? null;
     const lastApply = state?.lastApply ?? null;
+    const gatedCount = state?.routes.filter((r) => r.auth && r.enabled).length ?? 0;
 
     return (
         <div className={shared.view}>
@@ -254,6 +267,12 @@ export function ProxyView({ onNavigate }: { onNavigate: (route: Route) => void }
                         </div>
                     </section>
 
+                    {gatedCount > 0 && state.gate.error && (
+                        <ErrorBanner>
+                            {gatedCount} route{gatedCount === 1 ? " requires" : "s require"} sign-in, but the gate can't work yet: {state.gate.error}.
+                        </ErrorBanner>
+                    )}
+
                     <div style={{ marginBottom: 12, display: "flex", alignItems: "center", gap: 12 }}>
                         <h2 style={{ fontSize: 15, fontWeight: 600, margin: 0, flex: 1 }}>Routes</h2>
                         <button className={cx(shared.btn, shared["btn-primary"])} onClick={() => setRouteModal({ existing: null })}>Add route</button>
@@ -269,6 +288,7 @@ export function ProxyView({ onNavigate }: { onNavigate: (route: Route) => void }
                                         <th>Host</th>
                                         <th>Path</th>
                                         <th>Target</th>
+                                        <th>Access</th>
                                         <th>Enabled</th>
                                         <th />
                                     </tr>
@@ -285,6 +305,11 @@ export function ProxyView({ onNavigate }: { onNavigate: (route: Route) => void }
                                                     : nodeName(servers, r.target.nodeId)}
                                                 :{r.target.port}
                                                 {r.target.insecureSkipVerify ? " (no verify)" : ""}
+                                            </td>
+                                            <td className={shared.dim} title={r.auth?.bypassPaths.length ? `Bypassed: ${r.auth.bypassPaths.join(", ")}` : undefined}>
+                                                {r.auth
+                                                    ? `🔒 Sign-in${r.auth.bypassPaths.length ? ` (${r.auth.bypassPaths.length} bypass)` : ""}`
+                                                    : "Public"}
                                             </td>
                                             <td className={shared.dim}>{r.enabled ? "Yes" : "No"}</td>
                                             <td className={shared["row-actions-always"]}>

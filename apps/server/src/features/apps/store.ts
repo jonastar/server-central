@@ -90,8 +90,8 @@ export class AppStore {
         }
         if (referenceCount > 0) {
             throw new Error(
-                `${referenceCount} SSO client${referenceCount === 1 ? "" : "s"} still reference${referenceCount === 1 ? "s" : ""} this app. `
-                + "Unlink them first — deleting it here would widen what they are told about each user, not narrow it.",
+                `${referenceCount} SSO client${referenceCount === 1 ? "" : "s"} or proxy route${referenceCount === 1 ? "" : "s"} still reference${referenceCount === 1 ? "s" : ""} this app. `
+                + "Unlink them first — an SSO client would be told more about each user, and a gated route would let nobody in.",
             );
         }
         delete this.apps[appId];

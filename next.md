@@ -24,6 +24,8 @@ re-document finished work here, and delete an item from this file once it lands.
 - compose stack .env management
   - A visual editor and more support in the UI for variables defined in a .env file, as well as attaching and detect the env file on the service
 - 1 task failed in the corner is annoying, maybe make it dissapear if you click on it?
+- Add proxy route dialog target selection needs improvements (maybe prefix with docker for docker entries? overhaul the entire dialog?)
+- Interactive common permission picker
 
 ### Container filesystem access
 
@@ -94,9 +96,18 @@ Follow-ups to the 2026-07-04 slice (manual mapping + per-host Users tab):
 - More introspection into Let's Encrypt: which certificates were fetched, which were attempted
   and failed, which routes are configured and on. This is available in the log today, but that
   isn't good enough.
-- Auth on routes (`forward_auth`, route groups sharing a session, SSO auto-continue, device
-  tokens for mobile apps) — the road to exposing Immich et al. without a VPN. Design and open
-  questions: [doc/idea_proxy_auth_gateway.md](doc/idea_proxy_auth_gateway.md).
+- Proxy auth gate follow-ups — forward auth itself shipped (per-route policy, host-only cookies
+  via ticket handshake). Still open, from [doc/idea_proxy_auth_gateway.md](doc/idea_proxy_auth_gateway.md):
+  - **Runtime-verify against a real install.** The rendered config was validated and driven through a
+    live Caddy 2.10 against the gate, but not yet via the control plane's own apply on a deployed proxy.
+  - **SSO auto-continue** (§5): skip the "Continue as X?" screen for owner-registered clients, so the
+    app's own login behind the gate disappears instead of being a second click.
+  - **Device tokens** (§7) so phone apps can pass the gate instead of needing a bypass path.
+  - **Gate sessions in the Users screen.** They die with their parent SC session, but aren't listed
+    or revocable on their own.
+  - **Route groups** (§4) — only for sharing one policy across routes now; cookies are per host.
+  - Warn when a gated route's upstream is still a published host port reachable around the proxy (§9).
+  - Audit log of gate denials.
 
 Open question — the linkage between reverse proxy and apps. Do you create the link in the
 proxy, or in the app? Should there be a new port descriptor to help this? How should it work?

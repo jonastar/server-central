@@ -20,6 +20,14 @@ export interface ProxyConfig {
      *  side reaches 80/443, so non-standard ports lean on router mappings. */
     httpPort?: number;
     httpsPort?: number;
+    /**
+     * `host:port` Caddy dials to reach the control plane, for auth-gated routes
+     * (the forward-auth check and the sign-in callback). Unset resolves the
+     * control plane's own enrolled host's LAN address plus the port it serves
+     * on — override when that isn't reachable from the proxy container, e.g.
+     * the control plane binds loopback only.
+     */
+    controlPlaneAddress?: string;
 }
 
 /**
@@ -86,6 +94,46 @@ export interface ProxyContainerTarget extends ProxyRouteTargetBase {
 
 export type ProxyRouteTarget = ProxyHostPortTarget | ProxyContainerTarget;
 
+/**
+ * Sign-in gate on a route (forward auth). Caddy asks the control plane about
+ * every request before it reaches the app; without a valid gate session the
+ * browser is sent through SC's sign-in first. The app itself needs no support
+ * for this — it only ever sees requests that passed.
+ * Design: doc/idea_proxy_auth_gateway.md.
+ *
+ * Who passes: holders of any `app.<slug>.*` node of the linked App, plus any of
+ * `requirePermissions`. Both empty means any signed-in user.
+ */
+export interface ProxyRouteAuth {
+    /** App whose grants admit a user — the same question `App.requireRole`
+     *  answers for SSO, asked at the proxy instead. */
+    appId?: string;
+    /** Further permission patterns that admit a user, matched with
+     *  `hasAnyPermission` (prefix wildcards). */
+    requirePermissions: string[];
+    /**
+     * Path prefixes that skip the gate, falling back to the app's own auth —
+     * for clients that can't follow a browser sign-in, like a phone app on
+     * `/api`. Matched from the host root, not from the route's path prefix.
+     * Each one is a hole in the gate, and the UI says so.
+     */
+    bypassPaths: string[];
+    /** Hand `Remote-User`/`Remote-Email`/`Remote-Name`/`Remote-Groups` to the
+     *  app. Only useful for apps built to trust them; inbound copies of these
+     *  headers are stripped on every gated route either way. */
+    forwardIdentity: boolean;
+}
+
+/** Path on every gated host that Caddy sends to the control plane: the sign-in
+ *  callback that turns a ticket into the host's gate cookie. */
+export const GATE_CALLBACK_PATH = "/.sc-auth/cb";
+/** Path Caddy's forward-auth subrequest is rewritten to. Only ever dialed
+ *  directly at the control plane, never routed on an app host. */
+export const GATE_VERIFY_PATH = "/.sc-auth/verify";
+/** Host-only gate cookie. `__Host-` makes the browser refuse it unless it is
+ *  Secure, Path=/ and has no Domain — so no sibling subdomain ever sees it. */
+export const GATE_COOKIE = "__Host-sc_gate";
+
 export interface ProxyRoute {
     id: string;
     /** Hostname the route matches, e.g. "jellyfin.example.com". */
@@ -95,6 +143,8 @@ export interface ProxyRoute {
     target: ProxyRouteTarget;
     /** Disabled routes are kept but not rendered into the proxy config. */
     enabled: boolean;
+    /** Absent = ungated, exactly as before. */
+    auth?: ProxyRouteAuth;
 }
 
 /** Outcome of the last attempt to render + push config to the proxy. */
@@ -126,11 +176,33 @@ export interface ProxyState {
     /** Null until a proxy node is configured. */
     container: ProxyContainerStatus | null;
     lastApply: ProxyApplyResult | null;
+    /** Whether auth-gated routes can work, for the UI to warn before a gated
+     *  route fails at request time. */
+    gate: ProxyGateStatus;
+}
+
+export interface ProxyGateStatus {
+    /** Where the gate sends browsers to sign in. Settings → Primary URL. */
+    primaryUrl: string | null;
+    /** What Caddy dials to reach the control plane, resolved. */
+    controlPlaneAddress: string | null;
+    /** Why one of the two is missing, when it is. */
+    error: string | null;
+}
+
+/** What the `/gate` page shows before handing out a ticket. */
+export interface ProxyGateRequest {
+    host: string;
+    /** The linked App's name, when the route has one. */
+    appName: string | null;
+    /** Whether the signed-in user passes the route's policy. The page says no
+     *  rather than bouncing them to a 403 they can't do anything about. */
+    allowed: boolean;
 }
 
 
 /**
- * Owner-only. Route mutations re-apply the rendered config immediately; the
+ * Route mutations re-apply the rendered config immediately; the
  * result lands in `ProxyState.lastApply`.
  */
 export interface ProxyOperations {
@@ -147,4 +219,9 @@ export interface ProxyOperations {
     deleteRoute: { data: { routeId: string }; response: void };
     /** Re-render + push the config on demand (retry after a failed apply). */
     applyConfig: { data: void; response: ProxyApplyResult };
+    // The `/gate` sign-in page's half of forward auth, callable by any signed-in
+    // user: `rd` is the URL the browser was headed for. The ticket comes back
+    // as the gated host's callback URL to navigate to.
+    getGateRequest: { data: { rd: string }; response: ProxyGateRequest };
+    issueGateTicket: { data: { rd: string }; response: { redirectUrl: string } };
 }

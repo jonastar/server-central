@@ -14,6 +14,10 @@ feature may run longer; most don't earn it.
 
 ### Added
 
+- **Sign-in gate on proxy routes (forward auth).** Caddy checks every request with Server Central before it reaches
+  the app, so nothing is reachable until you sign in. Gate by App or permission pattern, with optional bypass paths.
+- **Gate cookies are per hostname.** A ticket handshake through the new `/gate` page sets them, invisibly when you're
+  already signed in. Signing out of Server Central ends them.
 - **Compress and extract in the file manager.** Pack a selection into `.zip` or `.tar.gz`, or unpack a zip/tar
   archive into a folder, as tasks with a live file listing. Uses the host's `zip`/`unzip`/`tar`.
 - **Bulk container actions.** Tick containers in the list (shift-click for a range) to start, stop, restart,
@@ -30,6 +34,8 @@ feature may run longer; most don't earn it.
 
 ### Fixed
 
+- **App permissions with a hyphen in the app's id (`app.paperless-ngx.user`) are accepted.** They were refused,
+  so such an app could never be granted to anyone.
 - **Faster first page load.** The events socket's first frame is just the server list; task history and
   metrics history load afterwards, metrics only for hosts a view charts. Socket frames are now compressed.
 - **No "No agents connected" flash on load.** The server list is also fetched over HTTP so the page doesn't wait

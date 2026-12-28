@@ -85,6 +85,10 @@ export const DEV_SERVER_API_PREFIXES = [
     "/oidc/userinfo",
     "/oidc/revoke",
     "/oidc/device_authorization",
+    // The proxy sign-in gate's verify + callback. Caddy dials the control plane
+    // directly, so in practice nothing reaches these through the dev server —
+    // listed because they're the control plane's, not the SPA's (`/gate` is).
+    "/.sc-auth",
 ] as const;
 
 /**

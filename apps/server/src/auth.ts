@@ -97,6 +97,10 @@ export class AuthStore {
      *  because AuthStore is also built standalone by the recovery CLI, and
      *  "reset the password" has to mean the same thing there. */
     private onCredentialsRevoked: ((userId: string) => Promise<void>) | null = null;
+    /** Notified when one session ends by sign-out or revocation, for credentials
+     *  minted *from* it — the proxy gate's per-host sessions. Not called on idle
+     *  expiry: a gate session in daily use outlives an SC session nobody opens. */
+    private onSessionEnd: ((sessionId: string) => Promise<void>) | null = null;
 
     constructor(private readonly roles: RoleStore, dataDir: string = CONFIG_DIR) {
         this.usersFile = path.join(dataDir, "users.json");
@@ -106,6 +110,11 @@ export class AuthStore {
     /** Register the fan-out for {@link onCredentialsRevoked}. */
     onUserCredentialsRevoked(handler: (userId: string) => Promise<void>): void {
         this.onCredentialsRevoked = handler;
+    }
+
+    /** Register the fan-out for {@link onSessionEnd}. */
+    onSessionEnded(handler: (sessionId: string) => Promise<void>): void {
+        this.onSessionEnd = handler;
     }
 
     async init(): Promise<void> {
@@ -207,10 +216,19 @@ export class AuthStore {
     }
 
     async logout(token: string | null): Promise<void> {
-        if (token && this.sessions[token]) {
+        const session = token ? this.sessions[token] : undefined;
+        if (token && session) {
             delete this.sessions[token];
             await this.persistSessions();
+            await this.onSessionEnd?.(session.id);
         }
+    }
+
+    /** The stable id of the session behind a bearer token — what credentials
+     *  minted from a session record as their parent, since the token itself
+     *  must not be copied anywhere. */
+    sessionIdFor(token: string | null): string | null {
+        return (token && this.sessions[token]?.id) || null;
     }
 
     /** All accounts, for the owner-only Users admin screen. */
@@ -428,6 +446,7 @@ export class AuthStore {
         }
         delete this.sessions[token];
         await this.persistSessions();
+        await this.onSessionEnd?.(sessionId);
     }
 
     /** Owner-driven password reset. Revokes all of the target user's sessions so

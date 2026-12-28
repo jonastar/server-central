@@ -1,5 +1,7 @@
-import type { ProxyApplyResult, ProxyConfig, ProxyContainerStatus, ProxyRoute, ProxyState } from "@central/shared";
+import type { ProxyApplyResult, ProxyConfig, ProxyContainerStatus, ProxyGateStatus, ProxyRoute, ProxyState } from "@central/shared";
+import { readConfig } from "../../config";
 import type { Fleet } from "../../fleet";
+import type { AppStore } from "../apps/store";
 import { deployStatusFromLog, PROXY_ADMIN_URL, PROXY_CONTAINER, PROXY_DEPLOY_LOG, PROXY_LABEL, proxyDeployScript, renderCaddyConfig } from "./caddy";
 import type { HostAgent } from "../../host-agent";
 import type { ProxyStore } from "./store";
@@ -43,6 +45,10 @@ export class ProxyManager {
     constructor(
         private readonly fleet: Fleet,
         private readonly store: ProxyStore,
+        private readonly apps: AppStore,
+        /** The port this control plane serves HTTP on — half of the default
+         *  address Caddy dials for gated routes. */
+        private readonly controlPlanePort: number,
     ) { }
 
     async state(): Promise<ProxyState> {
@@ -52,7 +58,39 @@ export class ProxyManager {
             routes: this.store.routes,
             container: config ? await this.containerStatus(config.nodeId) : null,
             lastApply: this.store.lastApply,
+            gate: await this.gateStatus(config),
         };
+    }
+
+    private async gateStatus(config: ProxyConfig | null): Promise<ProxyGateStatus> {
+        const primaryUrl = (await readConfig()).primaryUrl ?? null;
+        let controlPlaneAddress: string | null = null;
+        let error: string | null = null;
+        if (config) {
+            try {
+                controlPlaneAddress = this.resolveControlPlane(config);
+            } catch (err) {
+                error = err instanceof Error ? err.message : String(err);
+            }
+        }
+        if (!primaryUrl) {
+            error = "Set a Primary URL in Settings — it's where the gate sends people to sign in";
+        }
+        return { primaryUrl, controlPlaneAddress, error };
+    }
+
+    /** Refuse a gate that can't work, at save time: a gated route nobody can
+     *  sign in to is an outage that looks like a login problem. */
+    private async validateGate(route: Omit<ProxyRoute, "id">): Promise<void> {
+        if (!route.auth) {
+            return;
+        }
+        if (route.auth.appId && !this.apps.get(route.auth.appId)) {
+            throw new Error("The app this route's sign-in is linked to doesn't exist");
+        }
+        if (!(await readConfig()).primaryUrl) {
+            throw new Error("Set a Primary URL in Settings before gating a route — it's where people are sent to sign in");
+        }
     }
 
     /** Persist the proxy config (null clears it). Deploy stays a separate,
@@ -66,12 +104,14 @@ export class ProxyManager {
     // UI polls. A failed push never loses the saved route.
 
     async createRoute(route: Omit<ProxyRoute, "id">): Promise<ProxyRoute> {
+        await this.validateGate(route);
         const created = await this.store.createRoute(route);
         void this.apply();
         return created;
     }
 
     async updateRoute(route: ProxyRoute): Promise<void> {
+        await this.validateGate(route);
         await this.store.updateRoute(route);
         void this.apply();
     }
@@ -113,7 +153,12 @@ export class ProxyManager {
         let result: ProxyApplyResult;
         try {
             const config = this.requireConfig();
-            const body = JSON.stringify(renderCaddyConfig(config, this.store.routes, (nodeId) => this.resolveNodeIp(nodeId)));
+            const body = JSON.stringify(renderCaddyConfig(
+                config,
+                this.store.routes,
+                (nodeId) => this.resolveNodeIp(nodeId),
+                () => this.resolveControlPlane(config),
+            ));
             const res = await this.fleet.get(config.nodeId).httpRequest(`${PROXY_ADMIN_URL}/load`, "POST", "application/json", body);
             if (res.status !== 200) {
                 const detail = res.body.trim().split("\n")[0];
@@ -138,6 +183,23 @@ export class ProxyManager {
             throw new Error(`No known address for route target node ${entry?.name ?? nodeId}`);
         }
         return ip;
+    }
+
+    /**
+     * What Caddy dials for gated routes: the configured override, else the
+     * control plane's own host (its embedded agent's node) at the port it
+     * serves on. A LAN address rather than the Primary URL, so each check
+     * doesn't loop back out through the proxy and public DNS.
+     */
+    private resolveControlPlane(config: ProxyConfig): string {
+        if (config.controlPlaneAddress) {
+            return config.controlPlaneAddress;
+        }
+        const self = this.fleet.entries().find((e) => e.status.mode === "embedded");
+        if (!self) {
+            throw new Error("Can't find the control plane's own host to point the gate at — set a control-plane address in proxy settings");
+        }
+        return `${this.resolveNodeIp(self.id)}:${this.controlPlanePort}`;
     }
 
     private async containerStatus(nodeId: string): Promise<ProxyContainerStatus> {

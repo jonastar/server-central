@@ -1,5 +1,5 @@
 import type { ProxyConfig, ProxyContainerStatus, ProxyRoute, ProxyRouteTarget } from "@central/shared";
-import { PROXY_NETWORK } from "@central/shared";
+import { GATE_CALLBACK_PATH, GATE_COOKIE, GATE_VERIFY_PATH, PROXY_NETWORK } from "@central/shared";
 
 /** Pinned to the minor so a redeploy picks up patch releases only. */
 export const PROXY_IMAGE = "caddy:2.10";
@@ -37,11 +37,72 @@ export function upstreamDial(
     return `${target.alias}:${target.port}`;
 }
 
+/** Identity headers the gate hands an app. Stripped from every inbound
+ *  request on a gated route — on a bypass path no forward auth runs to
+ *  overwrite them, so a client-sent `Remote-User: owner` would reach the app. */
+export const GATE_IDENTITY_HEADERS = ["Remote-User", "Remote-Email", "Remote-Name", "Remote-Groups"];
+
+function pathMatch(prefix: string): string[] {
+    return [`${prefix.replace(/\/$/, "")}/*`, prefix];
+}
+
+function upstreamHandler(config: ProxyConfig, target: ProxyRouteTarget, resolveNodeIp: (nodeId: string) => string): object {
+    const upstreamTls = target.scheme === "https"
+        ? { tls: target.insecureSkipVerify ? { insecure_skip_verify: true } : {} }
+        : null;
+    return {
+        handler: "reverse_proxy",
+        upstreams: [{ dial: upstreamDial(config, target, resolveNodeIp) }],
+        ...(upstreamTls ? { transport: { protocol: "http", ...upstreamTls } } : {}),
+    };
+}
+
+/**
+ * The expansion of Caddyfile `forward_auth <cp> { uri …; copy_headers … }`,
+ * taken from `caddy adapt` (Caddy 2.10) rather than written from memory. A 2xx
+ * from the control plane runs the `handle_response` routes — which write no
+ * response, so the chain continues to the app — copying each identity header
+ * onto the request when the control plane set one. Any other status goes back
+ * to the browser unchanged: the sign-in redirect, the 401, the 403.
+ */
+function forwardAuthHandler(route: ProxyRoute, controlPlane: string): object {
+    const copy = route.auth?.forwardIdentity
+        ? GATE_IDENTITY_HEADERS.map((h) => ({
+            handle: [{ handler: "headers", request: { set: { [h]: [`{http.reverse_proxy.header.${h}}`] } } }],
+            match: [{ not: [{ vars: { [`{http.reverse_proxy.header.${h}}`]: [""] } }] }],
+        }))
+        : [];
+    return {
+        handler: "reverse_proxy",
+        upstreams: [{ dial: controlPlane }],
+        rewrite: { method: "GET", uri: `${GATE_VERIFY_PATH}?route=${encodeURIComponent(route.id)}` },
+        headers: {
+            request: {
+                set: {
+                    "X-Forwarded-Method": ["{http.request.method}"],
+                    "X-Forwarded-Uri": ["{http.request.uri}"],
+                },
+            },
+        },
+        handle_response: [{ match: { status_code: [2] }, routes: [{ handle: [{ handler: "vars" }] }, ...copy] }],
+    };
+}
+
+/** Drop the gate cookie from what the app receives — only that cookie, since
+ *  deleting the whole header would end the app's own session. Runs after the
+ *  forward-auth check, which needs it. */
+const STRIP_GATE_COOKIE = {
+    handler: "headers",
+    request: { replace: { Cookie: [{ search_regexp: `${GATE_COOKIE}=[^;]*(; *)?`, replace: "" }] } },
+};
+
 /**
  * The full Caddy JSON config for the current route set, pushed atomically to
  * the admin API's /load. Routes store intent (a node + host port, or a service
  * on the proxy network); `resolveNodeIp` turns a node id into the LAN address
- * Caddy dials for the former — see `upstreamDial`.
+ * Caddy dials for the former — see `upstreamDial`. `resolveControlPlane` is
+ * the `host:port` gated routes check with, consulted only when one exists, so
+ * an install that gates nothing never needs it to resolve.
  *
  * The admin listener must be re-declared here: a loaded config replaces the
  * CADDY_ADMIN default wholesale, and losing it would lock us out of /load.
@@ -50,6 +111,7 @@ export function renderCaddyConfig(
     config: ProxyConfig,
     routes: ProxyRoute[],
     resolveNodeIp: (nodeId: string) => string,
+    resolveControlPlane: () => string = () => { throw new Error("No control-plane address for auth-gated routes"); },
 ): object {
     const enabled = routes.filter((r) => r.enabled);
     // Order determines match priority: within a host, longer (more specific)
@@ -59,21 +121,43 @@ export function renderCaddyConfig(
             ? a.host.localeCompare(b.host)
             : (b.pathPrefix?.length ?? -1) - (a.pathPrefix?.length ?? -1),
     );
+    const gated = ordered.filter((r) => r.auth);
+    const controlPlane = gated.length > 0 ? resolveControlPlane() : "";
+
+    // The sign-in callback on each gated host goes to the control plane, ahead
+    // of every app route: matched at the host root, so a route with a path
+    // prefix still gets one, and before any catch-all could claim it.
+    const callbackRoutes = [...new Set(gated.map((r) => r.host))].map((host) => ({
+        match: [{ host: [host], path: [GATE_CALLBACK_PATH] }],
+        handle: [{ handler: "reverse_proxy", upstreams: [{ dial: controlPlane }] }],
+        terminal: true,
+    }));
 
     const caddyRoutes = ordered.map((r) => {
-        const upstreamTls = r.target.scheme === "https"
-            ? { tls: r.target.insecureSkipVerify ? { insecure_skip_verify: true } : {} }
-            : null;
+        const upstream = upstreamHandler(config, r.target, resolveNodeIp);
+        const match = [{
+            host: [r.host],
+            ...(r.pathPrefix ? { path: pathMatch(r.pathPrefix) } : {}),
+        }];
+        if (!r.auth) {
+            return { match, handle: [upstream], terminal: true };
+        }
+        // Bypass paths first inside the subroute, so the gated catch-all never
+        // sees them; both still lose the gate cookie on the way upstream.
+        const bypass = r.auth.bypassPaths.map((p) => ({
+            match: [{ path: pathMatch(p) }],
+            handle: [STRIP_GATE_COOKIE, upstream],
+            terminal: true,
+        }));
         return {
-            match: [{
-                host: [r.host],
-                ...(r.pathPrefix ? { path: [`${r.pathPrefix.replace(/\/$/, "")}/*`, r.pathPrefix] } : {}),
-            }],
-            handle: [{
-                handler: "reverse_proxy",
-                upstreams: [{ dial: upstreamDial(config, r.target, resolveNodeIp) }],
-                ...(upstreamTls ? { transport: { protocol: "http", ...upstreamTls } } : {}),
-            }],
+            match,
+            handle: [
+                { handler: "headers", request: { delete: GATE_IDENTITY_HEADERS } },
+                {
+                    handler: "subroute",
+                    routes: [...bypass, { handle: [forwardAuthHandler(r, controlPlane), STRIP_GATE_COOKIE, upstream] }],
+                },
+            ],
             terminal: true,
         };
     });
@@ -93,7 +177,7 @@ export function renderCaddyConfig(
             http: {
                 servers: {
                     // One :443 server; automatic HTTPS adds the :80 redirects.
-                    sc: { listen: [":443"], routes: caddyRoutes },
+                    sc: { listen: [":443"], routes: [...callbackRoutes, ...caddyRoutes] },
                 },
             },
             ...(tlsPolicy ? { tls: { automation: { policies: [tlsPolicy] } } } : {}),
