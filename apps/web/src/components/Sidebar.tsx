@@ -1,13 +1,35 @@
-import { useState } from "react";
+import { useState, type MouseEvent, type ReactNode } from "react";
 import type { ServerEntry } from "@central/shared";
 import { cx, hostCapability, hostCapabilityUnavailable, isAgentOutdated } from "../utils";
-import { NAV_ITEMS, SERVER_TABS, type Route } from "../routes";
+import { NAV_ITEMS, SERVER_TABS, routeToHash, type Route } from "../routes";
 import { useCan } from "../hooks/usePermissions";
 import { ExperimentalBadge, StatusDot } from "./ui";
 import { AddNodeModal } from "./AddNodeModal";
 import { BrandLockup } from "./Brand";
 import styles from "./Sidebar.module.css";
 import shared from "../styles/shared.module.css";
+
+/**
+ * A real `<a href>`, so middle-click, ctrl/cmd-click and the browser's own link
+ * menu work. A plain click still goes through `onNavigate`, which asks before
+ * dropping a terminal session.
+ */
+function NavLink({ to, className, title, onNavigate, children }: {
+    to: Route;
+    className?: string;
+    title?: string;
+    onNavigate: (route: Route) => void;
+    children: ReactNode;
+}) {
+    function onClick(e: MouseEvent) {
+        if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) {
+            return;
+        }
+        e.preventDefault();
+        onNavigate(to);
+    }
+    return <a href={routeToHash(to)} className={className} title={title} onClick={onClick}>{children}</a>;
+}
 
 export function Sidebar({ servers, serversLoaded, route, backendConnected, onNavigate, onLogout }: {
     servers: ServerEntry[];
@@ -30,22 +52,23 @@ export function Sidebar({ servers, serversLoaded, route, backendConnected, onNav
     return (
         <aside className={styles.sidebar}>
             {addingNode && <AddNodeModal servers={servers} onClose={() => setAddingNode(false)} />}
-            <div className={styles["sidebar-brand"]} onClick={() => onNavigate({ view: "dashboard" })}>
+            <NavLink className={styles["sidebar-brand"]} to={{ view: "dashboard" }} onNavigate={onNavigate}>
                 <BrandLockup height={20} />
-            </div>
+            </NavLink>
 
             {navItems.filter((item) => item.view !== "settings").map((item) => (
-                <button
+                <NavLink
                     key={item.view}
                     className={cx(styles["nav-item"], route.view === item.view && styles.active)}
-                    onClick={() => onNavigate({ view: item.view } as Route)}
+                    to={{ view: item.view } as Route}
+                    onNavigate={onNavigate}
                 >
                     {item.label}
                     {item.view === "proxy" && <> <ExperimentalBadge compact /></>}
                     {item.view === "agents" && updatesAvailable && (
                         <span className={styles["nav-badge"]} title="An agent update is available">⚠</span>
                     )}
-                </button>
+                </NavLink>
             ))}
 
             {canSeeServers && (
@@ -71,23 +94,24 @@ export function Sidebar({ servers, serversLoaded, route, backendConnected, onNav
                 const ip = entry.status.info?.primaryIp ?? "—";
                 return (
                     <div key={entry.id} className={cx(styles["server-block"], selected && styles.selected)}>
-                        <button
+                        <NavLink
                             className={styles["server-row"]}
-                            onClick={() => onNavigate({ view: "server", serverId: entry.id, tab: selected && route.view === "server" ? route.tab : "overview" })}
+                            to={{ view: "server", serverId: entry.id, tab: selected && route.view === "server" ? route.tab : "overview" }}
+                            onNavigate={onNavigate}
                         >
                             <StatusDot state={entry.status.state} title={entry.status.error ?? entry.status.state} />
                             <span className={styles["server-row-main"]}>
                                 <span className={styles["server-name"]}>{entry.name}</span>
                                 <span className={styles["server-meta"]}>{ip}</span>
                             </span>
-                        </button>
+                        </NavLink>
                         {selected && (
                             <div>
                                 {SERVER_TABS.filter((tab) => can(tab.permission)).map((tab) => {
                                     const unavailable = hostCapabilityUnavailable(entry.status, tab.requires);
                                     const detail = tab.requires && hostCapability(entry.status, tab.requires)?.detail;
                                     return (
-                                        <button
+                                        <NavLink
                                             key={tab.id}
                                             className={cx(
                                                 styles["nav-item"],
@@ -96,10 +120,11 @@ export function Sidebar({ servers, serversLoaded, route, backendConnected, onNav
                                                 unavailable && styles.unavailable,
                                             )}
                                             title={unavailable ? detail : undefined}
-                                            onClick={() => onNavigate({ view: "server", serverId: entry.id, tab: tab.id })}
+                                            to={{ view: "server", serverId: entry.id, tab: tab.id }}
+                                            onNavigate={onNavigate}
                                         >
                                             {tab.label} {tab.id === "zfs" && <ExperimentalBadge compact />}
-                                        </button>
+                                        </NavLink>
                                     );
                                 })}
                             </div>
@@ -110,12 +135,13 @@ export function Sidebar({ servers, serversLoaded, route, backendConnected, onNav
 
             <div className={styles["sidebar-footer"]}>
                 {navItems.some((item) => item.view === "settings") && (
-                    <button
+                    <NavLink
                         className={cx(styles["nav-item"], route.view === "settings" && styles.active)}
-                        onClick={() => onNavigate({ view: "settings" })}
+                        to={{ view: "settings" }}
+                        onNavigate={onNavigate}
                     >
                         Settings
-                    </button>
+                    </NavLink>
                 )}
                 <button className={styles["nav-item"]} onClick={onLogout}>
                     Sign out

@@ -244,7 +244,7 @@ export function DockerStacks({ serverId, servers, onViewContainers, onOpenStack 
                                             items={[
                                                 { label: "Open", onSelect: () => onOpenStack(reg.id) },
                                                 { label: "View containers", onSelect: () => onViewContainers(row.project) },
-                                                { label: "Start", disabled: up, onSelect: () => void registeredAction(reg, "up") },
+                                                { label: "Up", onSelect: () => void registeredAction(reg, "up") },
                                                 { label: "Stop", disabled: !up, onSelect: () => void registeredAction(reg, "stop") },
                                                 { label: "Down", danger: true, disabled: total === 0, onSelect: () => void registeredAction(reg, "down") },
                                                 { label: "Remove…", danger: true, onSelect: () => setDeleting(reg) },

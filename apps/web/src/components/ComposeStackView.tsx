@@ -138,18 +138,30 @@ export function ComposeStackView({ stackId, tab, servers, onNavigate, onBack, on
                 >
                     {task.busyKey === "pull-up" ? "Pulling…" : "Pull & up"}
                 </button>
+                {/* Offered while the stack is running too: `up` is what recreates
+                    containers on an image rebuilt locally, which restart doesn't,
+                    and which a pull would fail on or replace. */}
                 <button
                     className={cx(shared.btn, shared["btn-sm"])}
                     disabled={task.busy}
-                    onClick={() => void runAction(up ? "restart" : "up")}
+                    title="Apply the compose file using the images already on this host. Only missing images are pulled."
+                    onClick={() => void runAction("up", { watch: true })}
                 >
-                    {task.busyKey === "restart" ? "Restarting…" : task.busyKey === "up" ? "Starting…" : up ? "Restart" : "Start"}
+                    {task.busyKey === "up" ? "Starting…" : "Up"}
                 </button>
+                {up && (
+                    <button
+                        className={cx(shared.btn, shared["btn-sm"])}
+                        disabled={task.busy}
+                        onClick={() => void runAction("restart")}
+                    >
+                        {task.busyKey === "restart" ? "Restarting…" : "Restart"}
+                    </button>
+                )}
                 <ActionMenu
                     disabled={task.busy}
                     title={`Actions for ${stack.name}`}
                     items={[
-                        { label: "Start", disabled: up, onSelect: () => void runAction("up") },
                         { label: "Stop", disabled: !up, onSelect: () => void runAction("stop") },
                         { label: "Pull", onSelect: () => void runAction("pull", { watch: true }) },
                         { label: "View containers", onSelect: () => onOpenContainers(stack.project) },
@@ -343,7 +355,7 @@ function OverviewTab({ stack, host, status, tasks, busy, taskId, run, onOpenCont
                                                 </button>
                                             ) : svc.name}
                                         </td>
-                                        <td className={cx(shared.dim, shared.mono)} style={{ fontSize: 12 }}>{svc.image ?? "—"}</td>
+                                        <td className={cx(shared.dim, shared.mono)} style={{ fontSize: 12, overflowWrap: "anywhere" }}>{svc.image ?? "—"}</td>
                                         <td><StatusBadge tone={serviceTone(svc)}>{serviceState(svc)}</StatusBadge></td>
                                         <td className={shared.dim}><PortLinks ports={svc.ports} hostIp={host?.status.info?.primaryIp} /></td>
                                         <td className={shared["row-actions-always"]}>
@@ -363,8 +375,9 @@ function OverviewTab({ stack, host, status, tasks, busy, taskId, run, onOpenCont
                                                 disabled={busy !== null}
                                                 title={`Actions for ${svc.name}`}
                                                 items={[
-                                                    { label: svc.up ? "Restart" : "Start", onSelect: () => run(svc.up ? "restart" : "up", { service: svc.name }) },
+                                                    ...(svc.up ? [{ label: "Restart", onSelect: () => run("restart", { service: svc.name }) }] : []),
                                                     { label: "Stop", disabled: !svc.up, onSelect: () => run("stop", { service: svc.name }) },
+                                                    { label: "Up", onSelect: () => run("up", { service: svc.name, watch: true }) },
                                                     { label: "Pull", onSelect: () => run("pull", { service: svc.name, watch: true }) },
                                                     { label: "Pull & up", onSelect: () => run("up", { pullFirst: true, service: svc.name, watch: true }) },
                                                     ...(canRoute && proxyNodeId

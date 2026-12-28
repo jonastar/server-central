@@ -15,6 +15,7 @@
     align-items: center;
     padding: 8px 10px 14px;
     color: var(--text);
+    text-decoration: none;
     cursor: pointer;
     user-select: none;
 }
@@ -29,6 +30,7 @@
     border-radius: 6px;
     color: var(--text);
     font: inherit;
+    text-decoration: none;
     cursor: pointer;
 }
 
@@ -102,6 +104,7 @@
     border-radius: 6px;
     font: inherit;
     color: var(--text);
+    text-decoration: none;
     cursor: pointer;
     text-align: left;
 }
