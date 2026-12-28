@@ -15,6 +15,7 @@ import { DeleteComposeStackModal } from "./DeleteComposeStackModal";
 import { FilesView } from "./FilesView";
 import { useHistoryState } from "../hooks/useHistoryState";
 import { LogViewer } from "./LogViewer";
+import { StackPermissionBanner } from "./compose/StackPermissionBanner";
 import { ProxyRouteModal } from "./ProxyRouteModal";
 import { ActionMenu, EmptyState, ErrorBanner, TaskProgress, WarnBanner } from "./ui";
 import shared from "../styles/shared.module.css";
@@ -331,6 +332,9 @@ function OverviewTab({ stack, host, status, tasks, busy, taskId, run, onOpenCont
                             </span>
                         </WarnBanner>
                     )}
+                    {/* Remounted per finished run: an `up` is what pulls the image
+                        and creates the container the check learns the user from. */}
+                    <StackPermissionBanner key={`${stack.id}:${recentRuns[0]?.finishedAt ?? ""}`} stackId={stack.id} />
                     {!status || status.services.length === 0 ? (
                         status?.error
                             ? <EmptyState>No containers running for this stack.</EmptyState>

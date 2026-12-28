@@ -83,6 +83,25 @@ export interface ComposeStackStatus {
     error?: string;
 }
 
+/** A path a stack mounts from its host that the service's user can't use. */
+export interface StackPermissionIssue {
+    service: string;
+    /** On the host. */
+    source: string;
+    /** In the container. */
+    target: string;
+    /** "missing": it doesn't exist, and Docker will create it owned by root. */
+    problem: "not-writable" | "not-readable" | "missing";
+    /** Who the service runs as. `gid` is absent when it isn't known. */
+    uid: number;
+    gid?: number;
+    /** Current ownership, `mode` in octal. Absent when missing. */
+    owner?: { uid: number; gid: number; mode: string };
+    /** Why `fixPermissions` won't touch it: it lies outside the stack's
+     *  directory, or a service running as someone else mounts it too. */
+    fixBlocked?: "outside" | "shared";
+}
+
 /**
  * Everything the host's Compose stacks section renders, in one call.
  *
@@ -156,6 +175,13 @@ export interface ComposeOperations {
     // file, manifest, and volumes/) from the host; otherwise it's left on disk.
     delete: { data: { stackId: string; deleteDir: boolean }; response: void };
     getStatus: { data: { stackId: string }; response: ComposeStackStatus };
+    // Compares who owns each bind-mounted path with who the service runs as.
+    // Several commands on the host, so asked for on demand rather than polled.
+    // Services whose user can't be determined are left out, not reported.
+    checkPermissions: { data: { stackId: string }; response: StackPermissionIssue[] };
+    // Hands one reported path (not its contents) to the service's user, creating
+    // it if missing. Refuses anything `checkPermissions` doesn't report as fixable.
+    fixPermissions: { data: { stackId: string; source: string }; response: void };
     // `docker compose logs`, optionally scoped to one service — one-shot (not
     // streaming), same 30s exec ceiling as everything else pre-streaming-exec.
     getLogs: { data: { stackId: string; service?: string; tail?: number }; response: { logs: string } };

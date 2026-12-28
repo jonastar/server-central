@@ -30,7 +30,7 @@ import { dockerSince, reverseLines } from "../../log-query";
 // syntax but not as docker's own option: `docker rm -f` would still parse a
 // leading `-` as a flag.
 const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
-const SAFE_REF_RE = /^[A-Za-z0-9][A-Za-z0-9_./:@-]*$/;
+export const SAFE_REF_RE = /^[A-Za-z0-9][A-Za-z0-9_./:@-]*$/;
 
 // Action → the docker/compose verb it runs as. These double as the runtime guard
 // on the action itself: an operation's declared union is a compile-time claim,
@@ -93,7 +93,7 @@ const COMPOSE_WARNING_LINE_RE = /^time="[^"]*"\s+level=warning\b/;
  * compose's recovered-warning chatter (which is only ever dropped when
  * something else survives to explain the failure).
  */
-function errorText(res: { stdout: string; stderr: string }): string {
+export function errorText(res: { stdout: string; stderr: string }): string {
     const lines = [res.stdout, res.stderr].join("\n").trim().split("\n").map((l) => l.trim()).filter(Boolean);
     const meaningful = lines.filter((l) => !COMPOSE_WARNING_LINE_RE.test(l));
     const text = (meaningful.length > 0 ? meaningful : lines).join(" — ");
@@ -499,7 +499,12 @@ async function downByLabel(server: HostAgent, project: string, onLog?: (text: st
 }
 
 interface ComposeConfigJson {
-    services?: Record<string, { image?: string; volumes?: { type: string; source?: string; target?: string }[] }>;
+    services?: Record<string, {
+        image?: string;
+        user?: string | number | null;
+        group_add?: (string | number)[];
+        volumes?: { type: string; source?: string; target?: string; read_only?: boolean }[];
+    }>;
     volumes?: Record<string, unknown>;
 }
 
@@ -646,9 +651,9 @@ function portsFromPsString(ports: string | undefined): string | undefined {
 }
 
 /** `docker ps` scoped to one compose project by label, shaped like the entries
- *  `docker compose ps` would have returned. Only used when the compose CLI
- *  can't run at all — see the call site. */
-async function psByProjectLabel(server: HostAgent, project: string): Promise<ComposePsEntry[]> {
+ *  `docker compose ps` would have returned. Used for status when the compose
+ *  CLI can't run at all, and to find a service's container. */
+export async function psByProjectLabel(server: HostAgent, project: string): Promise<ComposePsEntry[]> {
     if (!SAFE_ID_RE.test(project)) {
         return [];
     }

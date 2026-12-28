@@ -1,6 +1,7 @@
 import type { ComposeStack, ComposeStackDetection, ComposeStackStatus, HostComposeStacks } from "@central/shared";
 import type { ComposeStackStore } from "./store";
 import { dockerStacks, getComposeStackLogs, getComposeStackStatus, validateComposeContent } from "../docker/docker";
+import { checkMountPermissions, fixMountPermissions } from "../docker/mount-permissions";
 import { defineFeature } from "../../feature";
 import type { Fleet } from "../../fleet";
 
@@ -86,6 +87,16 @@ export const createComposeStacksFeature = (stacks: ComposeStackStore, fleet: Fle
         async getStatus(data) {
             const stack = stacks.get(data.stackId);
             return getComposeStackStatus(fleet.get(stack.hostId), stack.dir, stack.composeFile, stack.project);
+        },
+
+        async checkPermissions(data) {
+            const stack = stacks.get(data.stackId);
+            return checkMountPermissions(fleet.get(stack.hostId), stack.dir, stack.composeFile, stack.project);
+        },
+
+        async fixPermissions(data) {
+            const stack = stacks.get(data.stackId);
+            await fixMountPermissions(fleet.get(stack.hostId), stack.dir, stack.composeFile, stack.project, data.source);
         },
 
         async getLogs(data) {

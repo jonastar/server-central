@@ -28,6 +28,7 @@ import {
     imageDefaults,
     dockerContainerLogs,
 } from "./docker";
+import { checkMountPermissions, describeIssue } from "./mount-permissions";
 import type { AgentFeature } from "../../feature";
 import { defineFeature } from "../../feature";
 import type { Fleet } from "../../fleet";
@@ -104,8 +105,9 @@ export const createDockerFeature = (fleet: Fleet, stacks: ComposeStackStore) => 
 
         async docker_compose_action(spec: TaskDockerComposeAction, ctx: TaskCtx): Promise<TaskDockerComposeActionResult> {
             const stack = stacks.get(spec.stackId);
+            const agent = requireAgent(ctx, "docker_compose_action");
             await composeStackAction(
-                requireAgent(ctx, "docker_compose_action"),
+                agent,
                 stack.dir,
                 stack.composeFile,
                 stack.project,
@@ -114,6 +116,15 @@ export const createDockerFeature = (fleet: Fleet, stacks: ComposeStackStore) => 
                 ctx.log,
                 spec.service,
             );
+            if (spec.action === "up") {
+                // In the log the operator is already reading. After, not before:
+                // by now images are pulled and containers exist, which is what it
+                // takes to know who a service runs as. Never fails the run.
+                const issues = await checkMountPermissions(agent, stack.dir, stack.composeFile, stack.project).catch(() => []);
+                for (const issue of issues.filter((i) => !spec.service || i.service === spec.service)) {
+                    ctx.log(`Warning: ${describeIssue(issue)}\n`);
+                }
+            }
             return { kind: "docker_compose_action" };
         },
     },

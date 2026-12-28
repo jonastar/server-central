@@ -164,12 +164,12 @@ export const PANEL_PERMISSIONS = {
     "panel.compose.read": {
         label: "View compose stacks",
         description: "See registered stacks, their services, status and logs.",
-        ops: ["compose/list", "compose/listForHost", "compose/readForHost", "compose/getStatus", "compose/getLogs", "compose/validateContent", "compose/detect", "compose/getDefaultDir"],
+        ops: ["compose/list", "compose/listForHost", "compose/readForHost", "compose/getStatus", "compose/checkPermissions", "compose/getLogs", "compose/validateContent", "compose/detect", "compose/getDefaultDir"],
     },
     "panel.compose.write": {
         label: "Manage compose stacks",
-        description: "Create, import and delete stacks, and edit their compose files.",
-        ops: ["compose/create", "compose/import", "compose/delete", "compose/setDefaultDir"],
+        description: "Create, import and delete stacks, edit their compose files, and fix who owns the folders inside a stack's directory.",
+        ops: ["compose/create", "compose/import", "compose/delete", "compose/setDefaultDir", "compose/fixPermissions"],
         escalation: "A compose file is a container definition: mounting / into a container, or granting it the docker socket, makes it root on the host. This is the permission that writes them.",
     },
 

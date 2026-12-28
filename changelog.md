@@ -25,6 +25,8 @@ feature may run longer; most don't earn it.
 - **Restart policy in the compose visual editor covers `on-failure:N`.** A max-retries box appears
   for `on-failure`; an unrecognised value shows as such instead of a blank pick. `no` is written
   quoted so YAML 1.1 readers don't turn it into `false`.
+- **Folder permission check on compose stacks.** Warns when a service's user can't use a folder it mounts from the
+  host, on the stack page and in the "Up" log, and can fix the owner of folders inside the stack's directory.
 - **"Up" on running compose stacks and services**, without pulling first, for images built locally on the host.
 - **Sidebar items are real links:** middle-click or ctrl-click opens them in a new tab.
 
