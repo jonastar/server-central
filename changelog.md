@@ -12,6 +12,8 @@ feature may run longer; most don't earn it.
 
 ## Unreleased
 
+## [0.13.0] - 2026-12-30
+
 ### Added
 
 - **Sign-in gate on proxy routes (forward auth).** Caddy checks every request with Server Central before it reaches
