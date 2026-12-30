@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { ComposeStack, ComposeStackStatus, DirEntry, ServerEntry } from "@central/shared";
+import type { ComposeStack, ComposeStackStatus, ComposeValidation, DirEntry, ServerEntry } from "@central/shared";
 import type { ComposeStackTab } from "../routes";
 import { api } from "../api";
 import { useTaskAction } from "../hooks/useTaskAction";
@@ -472,6 +472,8 @@ function ComposeTab({ stack, onSaved, onUp }: { stack: ComposeStack; onSaved: ()
     const [value, setValue] = useState("");
     const [error, setError] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
+    /** What compose made of the file as last saved. */
+    const [check, setCheck] = useState<ComposeValidation | null>(null);
     const [mode, setMode] = useState<"visual" | "yaml">("visual");
 
     useEffect(() => {
@@ -488,9 +490,13 @@ function ComposeTab({ stack, onSaved, onUp }: { stack: ComposeStack; onSaved: ()
     async function save(andUp: boolean) {
         setSaving(true);
         setError(null);
+        setCheck(null);
         try {
             await api("files", "write", { serverId: stack.hostId, path: composePath, content: value });
             setOriginal(value);
+            // Advice on a file that's already saved, so it holds nothing up and
+            // failing to get it isn't worth an error.
+            void api("compose", "validateContent", { stackId: stack.id, content: value }).then(setCheck).catch(() => {});
             if (andUp) {
                 onUp();
             }
@@ -509,6 +515,20 @@ function ComposeTab({ stack, onSaved, onUp }: { stack: ComposeStack; onSaved: ()
     return (
         <div className={shared.panel} style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", padding: 0, overflow: "hidden" }}>
             {error && <ErrorBanner>{error}</ErrorBanner>}
+            {check?.valid === false && (
+                <WarnBanner title="Saved, but Docker Compose can't read this file">
+                    <span className={shared.mono} style={{ fontSize: 12 }}>{check.error}</span>
+                </WarnBanner>
+            )}
+            {check?.valid && check.unsetVariables.length > 0 && (
+                <WarnBanner title={`Saved, but ${check.unsetVariables.join(", ")} ${check.unsetVariables.length === 1 ? "isn't" : "aren't"} set`}>
+                    <span>
+                        Docker Compose reads <code>${check.unsetVariables[0]}</code> as a variable and replaces it with nothing.
+                        If the <code>$</code> is part of a value, like a password, write it as <code>$$</code>, or set that value to
+                        Text in the visual editor. Otherwise set the variable in the stack's <code>.env</code> file.
+                    </span>
+                </WarnBanner>
+            )}
             <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", borderBottom: "1px solid var(--border)", background: "var(--panel-2)" }}>
                 <span className={shared.mono} style={{ fontSize: 12 }}>{composePath}</span>
                 {dirty && <span className={cx(shared.badge, shared["badge-warn"])}>unsaved changes</span>}

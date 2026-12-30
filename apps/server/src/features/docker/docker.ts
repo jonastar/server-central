@@ -3,6 +3,7 @@ import type {
     ComposeStackRunStatus,
     ComposeServiceStatus,
     ComposeStackStatus,
+    ComposeValidation,
     ContainerAction,
     ContainerInfo,
     DockerContainerDetail,
@@ -577,6 +578,12 @@ function parseComposeConfigOutput(stdout: string): ComposeConfigJson | null {
     return asConfig(() => JSON.parse(text)) ?? asConfig(() => Bun.YAML.parse(text));
 }
 
+/** Names out of compose's "variable is not set" warnings. The quotes around the
+ *  name are escaped when compose logs in its `msg="…"` form. */
+function unsetVariables(stderr: string): string[] {
+    return [...new Set([...stderr.matchAll(/The \\?"([^"\\]+)\\?" variable is not set/g)].map((m) => m[1]))];
+}
+
 /**
  * Validates in-editor compose content with `docker compose config` before it's
  * saved — catches things schema validation alone can't (interpolation errors,
@@ -590,7 +597,7 @@ export async function validateComposeContent(
     dir: string,
     project: string,
     content: string,
-): Promise<{ valid: true } | { valid: false; error: string }> {
+): Promise<ComposeValidation> {
     if (!SAFE_ID_RE.test(project)) {
         throw new Error(`Invalid project name: ${project}`);
     }
@@ -599,7 +606,7 @@ export async function validateComposeContent(
     await server.writeFile(tempPath, content);
     try {
         const res = await server.run(composeArgv(tempName, project, "config", "--format", "json"), { cwd: dir });
-        return res.code === 0 ? { valid: true } : { valid: false, error: errorText(res) || "docker compose config failed" };
+        return res.code === 0 ? { valid: true, unsetVariables: unsetVariables(res.stderr) } : { valid: false, error: errorText(res) || "docker compose config failed" };
     } finally {
         await server.deletePath(tempPath).catch(() => { /* best-effort cleanup */ });
     }

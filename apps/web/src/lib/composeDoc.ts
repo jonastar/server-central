@@ -573,7 +573,37 @@ export function serializeDeviceRow(row: DeviceRow): unknown {
 
 export interface EnvRow {
     key: string;
+    /** As written in the file, so a literal `$` is `$$` here. */
     value: string;
+    /** Named without a value (`- KEY`): compose passes the variable through from
+     *  its own environment. Not the same as empty, which overrides it. */
+    unset?: boolean;
+}
+
+// Compose substitutes `$NAME` and `${NAME}` in every value and reads `$$` as a
+// literal dollar. Any other `$` (`a$1`, a trailing one) it leaves alone.
+
+/** Variables a value reads, in order of appearance. */
+export function variablesIn(raw: string): string[] {
+    const names = [...raw.matchAll(/\$\$|\$\{?([A-Za-z_][A-Za-z0-9_]*)/g)].map((m) => m[1]).filter(Boolean);
+    return [...new Set(names)];
+}
+
+/** File form → what the value says when no variables are involved. */
+export function unescapeDollars(raw: string): string {
+    return raw.replaceAll("$$", () => "$");
+}
+
+/** Turn the references in a plain-text value into real ones. With a `${NAME}` in
+ *  it, only that form counts, so the `$` in `pa$word${SUFFIX}` stays literal. */
+export function enableVariables(raw: string): string {
+    const braced = raw.replace(/\$\$(?=\{[A-Za-z_])/g, () => "$");
+    return braced === raw ? unescapeDollars(raw) : braced;
+}
+
+/** Plain text → the form compose reads back as exactly that text. */
+export function escapeDollars(text: string): string {
+    return text.replaceAll("$", () => "$$");
 }
 
 export function parseEnvironment(entry: unknown): { rows: EnvRow[]; asObject: boolean } {
@@ -583,7 +613,7 @@ export function parseEnvironment(entry: unknown): { rows: EnvRow[]; asObject: bo
             rows: entry.map((s) => {
                 const str = String(s);
                 const i = str.indexOf("=");
-                return i === -1 ? { key: str, value: "" } : { key: str.slice(0, i), value: str.slice(i + 1) };
+                return i === -1 ? { key: str, value: "", unset: true } : { key: str.slice(0, i), value: str.slice(i + 1) };
             }),
         };
     }
@@ -593,6 +623,7 @@ export function parseEnvironment(entry: unknown): { rows: EnvRow[]; asObject: bo
             rows: Object.entries(entry as Record<string, unknown>).map(([key, value]) => ({
                 key,
                 value: value == null ? "" : String(value),
+                ...(value == null ? { unset: true } : {}),
             })),
         };
     }
@@ -602,11 +633,11 @@ export function parseEnvironment(entry: unknown): { rows: EnvRow[]; asObject: bo
 export function serializeEnvironment(rows: EnvRow[], asObject: boolean): unknown {
     const filled = rows.filter((r) => r.key);
     if (asObject) {
-        const o: Record<string, string> = {};
+        const o: Record<string, string | null> = {};
         for (const r of filled) {
-            o[r.key] = r.value;
+            o[r.key] = r.unset ? null : r.value;
         }
         return o;
     }
-    return filled.map((r) => `${r.key}=${r.value}`);
+    return filled.map((r) => (r.unset ? r.key : `${r.key}=${r.value}`));
 }

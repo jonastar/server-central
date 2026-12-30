@@ -25,6 +25,8 @@ feature may run longer; most don't earn it.
 - **Restart policy in the compose visual editor covers `on-failure:N`.** A max-retries box appears
   for `on-failure`; an unrecognised value shows as such instead of a blank pick. `no` is written
   quoted so YAML 1.1 readers don't turn it into `false`.
+- **`$` in compose environment values.** The visual editor edits each value as plain text or as one that uses
+  variables, and saving a compose file warns about variables that aren't set.
 - **Folder permission check on compose stacks.** Warns when a service's user can't use a folder it mounts from the
   host, on the stack page and in the "Up" log, and can fix the owner of folders inside the stack's directory.
 - **"Up" on running compose stacks and services**, without pulling first, for images built locally on the host.
@@ -36,6 +38,8 @@ feature may run longer; most don't earn it.
 
 ### Fixed
 
+- **Editing one environment variable no longer blanks others.** Variables listed without a value (`- KEY`) were
+  saved as `KEY=`, which overrode the value they were meant to pass through.
 - **App permissions with a hyphen in the app's id (`app.paperless-ngx.user`) are accepted.** They were refused,
   so such an app could never be granted to anyone.
 - **Faster first page load.** The events socket's first frame is just the server list; task history and

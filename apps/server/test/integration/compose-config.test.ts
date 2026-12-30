@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { composeConfig, composeStackAction, getComposeStackStatus } from "../../src/features/docker/docker";
+import { composeConfig, composeStackAction, getComposeStackStatus, validateComposeContent } from "../../src/features/docker/docker";
 import type { HostAgent } from "../../src/host-agent";
 
 // `docker compose config --format json` is asked for, but some compose builds
@@ -320,4 +320,20 @@ test("down on a present directory still goes through compose", async () => {
 
     expect(ran).toContain("docker compose -f compose.yaml -p static-page-test down");
     expect(ran.some((c) => c.startsWith("docker rm"))).toBe(false);
+});
+
+test("validateComposeContent names the variables compose blanked", async () => {
+    const agent = {
+        ...fakeAgent(() => ({
+            stdout: "{}",
+            stderr: [
+                'time="2026-12-28T14:31:39+01:00" level=warning msg="The \\"word\\" variable is not set. Defaulting to a blank string."',
+                'time="2026-12-28T14:31:39+01:00" level=warning msg="The \\"word\\" variable is not set. Defaulting to a blank string."',
+                'The "OTHER" variable is not set. Defaulting to a blank string.',
+            ].join("\n"),
+        })),
+        writeFile: async () => {},
+        deletePath: async () => {},
+    } as unknown as HostAgent;
+    expect(await validateComposeContent(agent, "/opt/bl", "bl", "services: {}")).toEqual({ valid: true, unsetVariables: ["word", "OTHER"] });
 });

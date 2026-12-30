@@ -83,6 +83,16 @@ export interface ComposeStackStatus {
     error?: string;
 }
 
+/** What `docker compose config` makes of a compose file. */
+export type ComposeValidation =
+    | {
+        valid: true;
+        /** Variables it reads that aren't set anywhere, which compose replaces
+         *  with nothing. Often a literal `$` that should have been `$$`. */
+        unsetVariables: string[];
+    }
+    | { valid: false; error: string };
+
 /** A path a stack mounts from its host that the service's user can't use. */
 export interface StackPermissionIssue {
     service: string;
@@ -186,10 +196,10 @@ export interface ComposeOperations {
     // streaming), same 30s exec ceiling as everything else pre-streaming-exec.
     getLogs: { data: { stackId: string; service?: string; tail?: number }; response: { logs: string } };
     // Validates in-editor compose content via `docker compose config`, against a
-    // temp file — never touches the stack's real compose.yaml. Used by the Compose
-    // tab's visual/YAML editor before Save, on top of client-side schema validation.
+    // temp file — never touches the stack's real compose.yaml. The Compose tab
+    // calls it on save, and reports what it finds without blocking the save.
     validateContent: {
         data: { stackId: string; content: string };
-        response: { valid: true } | { valid: false; error: string };
+        response: ComposeValidation;
     };
 }

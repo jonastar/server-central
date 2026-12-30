@@ -4,6 +4,10 @@ import type { DirEntry, HostDevice, HostDeviceKind, HostDevices, ImageDefaults }
 import {
     type DeviceRow,
     type EnvRow,
+    enableVariables,
+    escapeDollars,
+    unescapeDollars,
+    variablesIn,
     type PortRow,
     type RestartRow,
     type VolumeRow,
@@ -979,6 +983,94 @@ function DevicePicker({ state, isMapped, onPick, addLabel }: {
 
 // ---- environment --------------------------------------------------------------------
 
+/**
+ * One variable. A `$` means two different things in a compose file, so each value
+ * is edited either as plain text (shown as it will arrive in the container, with
+ * dollars escaped on the way into the file) or as one that uses variables (shown
+ * exactly as the file has it).
+ *
+ * Which one a saved value is can be read off the file. Only a value that has no
+ * reference *yet* needs remembering, or choosing "Uses variables" on an empty
+ * value would flip straight back.
+ */
+function EnvRowEditor({ row, autoFocus, onChange, onRemove }: {
+    row: EnvRow;
+    autoFocus: boolean;
+    onChange: (patch: Partial<EnvRow>) => void;
+    onRemove: () => void;
+}) {
+    const [chosen, setChosen] = useState(false);
+    const names = variablesIn(row.value);
+    const usesVariables = chosen || names.length > 0;
+    const text = unescapeDollars(row.value);
+    const setValue = (value: string) => onChange({ value, unset: false });
+
+    function setMode(variables: boolean) {
+        setChosen(variables);
+        const next = variables ? enableVariables(row.value) : escapeDollars(text);
+        // Only looking at the choice isn't an edit: `- KEY` stays as it is.
+        if (next !== row.value) {
+            setValue(next);
+        }
+    }
+
+    const hint = { fontSize: 12, display: "flex", alignItems: "center", gap: 8 } as const;
+    return (
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <Row onRemove={onRemove}>
+                <input
+                    style={{ width: 200 }}
+                    className={shared.mono}
+                    placeholder="KEY"
+                    autoFocus={autoFocus}
+                    value={row.key}
+                    onChange={(e) => onChange({ key: e.target.value })}
+                />
+                <span className={shared.dim}>=</span>
+                <input
+                    style={{ flex: 1, minWidth: 0 }}
+                    className={shared.mono}
+                    placeholder={row.unset ? "passed through from the host's environment" : "value"}
+                    value={usesVariables ? row.value : text}
+                    onChange={(e) => {
+                        if (usesVariables) {
+                            // Stays in this mode while a reference is half typed.
+                            setChosen(true);
+                            setValue(e.target.value);
+                        } else {
+                            setValue(escapeDollars(e.target.value));
+                        }
+                    }}
+                />
+                <select
+                    aria-label={`How ${row.key || "this value"} is read`}
+                    title={'"Text" is used exactly as typed. "Uses variables" replaces $NAME and ${NAME} with values from the .env file.'}
+                    value={usesVariables ? "variables" : "text"}
+                    onChange={(e) => setMode(e.target.value === "variables")}
+                >
+                    <option value="text">Text</option>
+                    <option value="variables">Uses variables</option>
+                </select>
+            </Row>
+            {names.length > 0 && (
+                <span className={shared.dim} style={hint}>
+                    Filled in from {names.join(", ")}.
+                    {/* `${NAME}` is always deliberate; `pa$word` is often a password. */}
+                    {/\$[A-Za-z_]/.test(row.value.replaceAll("$$", "")) && (
+                        <button type="button" className={cx(shared.btn, shared["btn-sm"])} onClick={() => setMode(false)}>The $ is plain text</button>
+                    )}
+                </span>
+            )}
+            {!usesVariables && /\$\{[A-Za-z_]/.test(text) && (
+                <span className={shared.dim} style={hint}>
+                    Used as typed, including the $.
+                    <button type="button" className={cx(shared.btn, shared["btn-sm"])} onClick={() => setMode(true)}>Use as a variable</button>
+                </span>
+            )}
+        </div>
+    );
+}
+
 function EnvironmentField({ doc, service, commit, suggestedEnv, image }: {
     doc: Document; service: string; commit: (mutate: (doc: Document) => void) => void;
     suggestedEnv: { key: string; value: string }[];
@@ -991,6 +1083,9 @@ function EnvironmentField({ doc, service, commit, suggestedEnv, image }: {
     // look like it did nothing.
     const [pending, setPending] = useState<EnvRow | null>(null);
     const [showSuggested, setShowSuggested] = useState(false);
+    // Part of each row's React key: rows are keyed by position, so removing one
+    // has to reset the per-row state that would otherwise slide onto the next.
+    const [generation, setGeneration] = useState(0);
 
     function writeRows(next: EnvRow[]) {
         commit((d) => setServiceField(d, service, "environment", serializeEnvironment(next, asObject)));
@@ -1029,7 +1124,7 @@ function EnvironmentField({ doc, service, commit, suggestedEnv, image }: {
                                     {mapped ? (
                                         <span className={cx(shared.badge, shared["badge-ok"])}>mapped</span>
                                     ) : (
-                                        <button type="button" className={cx(shared.btn, shared["btn-sm"])} onClick={() => writeRows([...rows, s])}>
+                                        <button type="button" className={cx(shared.btn, shared["btn-sm"])} onClick={() => writeRows([...rows, { key: s.key, value: escapeDollars(s.value) }])}>
                                             + Create
                                         </button>
                                     )}
@@ -1043,45 +1138,26 @@ function EnvironmentField({ doc, service, commit, suggestedEnv, image }: {
                 </Modal>
             )}
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                {rows.map((row, i) => (
-                    <Row key={i} onRemove={() => writeRows(rows.filter((_, j) => j !== i))}>
-                        <input
-                            style={{ width: 200 }}
-                            className={shared.mono}
-                            placeholder="KEY"
-                            value={row.key}
-                            onChange={(e) => writeRows(rows.map((r, j) => j === i ? { ...r, key: e.target.value } : r))}
-                        />
-                        <span className={shared.dim}>=</span>
-                        <input
-                            style={{ flex: 1 }}
-                            className={shared.mono}
-                            placeholder="value"
-                            value={row.value}
-                            onChange={(e) => writeRows(rows.map((r, j) => j === i ? { ...r, value: e.target.value } : r))}
-                        />
-                    </Row>
+                {/* The pending row sits in the same list, so it keeps its focus when
+                    its first keystroke turns it into a real one. */}
+                {[...rows, ...(pending ? [pending] : [])].map((row, i) => (
+                    <EnvRowEditor
+                        key={`${generation}:${i}`}
+                        row={row}
+                        autoFocus={row === pending}
+                        onChange={(patch) => (i === rows.length
+                            ? updatePending(patch)
+                            : writeRows(rows.map((r, j) => j === i ? { ...r, ...patch } : r)))}
+                        onRemove={() => {
+                            setGeneration((g) => g + 1);
+                            if (i === rows.length) {
+                                setPending(null);
+                            } else {
+                                writeRows(rows.filter((_, j) => j !== i));
+                            }
+                        }}
+                    />
                 ))}
-                {pending && (
-                    <Row onRemove={() => setPending(null)}>
-                        <input
-                            style={{ width: 200 }}
-                            className={shared.mono}
-                            placeholder="KEY"
-                            autoFocus
-                            value={pending.key}
-                            onChange={(e) => updatePending({ key: e.target.value })}
-                        />
-                        <span className={shared.dim}>=</span>
-                        <input
-                            style={{ flex: 1 }}
-                            className={shared.mono}
-                            placeholder="value"
-                            value={pending.value}
-                            onChange={(e) => updatePending({ value: e.target.value })}
-                        />
-                    </Row>
-                )}
                 <button
                     type="button"
                     className={cx(shared.btn, shared["btn-sm"])}
